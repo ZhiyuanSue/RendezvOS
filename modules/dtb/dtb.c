@@ -272,19 +272,138 @@ const char *fdt_string(const void *fdt, int stroffset)
 {
         return (fdt_get_string(fdt, stroffset, NULL));
 }
-struct fdt_property *raw_get_prop_from_dtb(
-        void *fdt, int offset, struct property_type *property_types_addr,
-        const char *cmp_str, const char *cmp_type_str, u64 raw_get_mode,
-        void (*f)(struct fdt_property *fdt_prop))
+#define DT_DEFAULT_ADDR_CELLS 2
+#define DT_DEFAULT_SIZE_CELLS 1
+
+struct fdt_property *fdt_get_property(const void *fdt, int offset,
+                                      const char *name)
 {
-        const char *reg_str =
-                property_types_addr[PROPERTY_TYPE_REG].property_string;
+        int property;
+
+        if (!fdt || !name || offset < 0)
+                return NULL;
+
+        fdt_for_each_property_offset(property, fdt, offset)
+        {
+                struct fdt_property *prop =
+                        (struct fdt_property *)fdt_offset_ptr(
+                                fdt, property, FDT_TAGSIZE);
+                if (prop) {
+                        const char *s = fdt_string(
+                                fdt, SWAP_ENDIANNESS_32(prop->nameoff));
+                        if (s && !strcmp(s, name))
+                                return prop;
+                }
+        }
+        return NULL;
+}
+
+static u32 fdt_read_addr_cells(const void *fdt, int parent_offset,
+                               struct property_type *property_types_addr)
+{
+        u32 cells = DT_DEFAULT_ADDR_CELLS;
+
+        if (parent_offset < 0 || !property_types_addr)
+                return cells;
+        struct fdt_property *prop = fdt_get_property(fdt,
+                                parent_offset,
+                                property_types_addr[PROPERTY_TYPE_ADDRESS_CELLS]
+                                        .property_string);
+        if (prop && SWAP_ENDIANNESS_32(prop->len) >= sizeof(u32))
+                cells = SWAP_ENDIANNESS_32(*(u32 *)prop->data);
+        return cells;
+}
+
+static u32 fdt_read_size_cells(const void *fdt, int parent_offset,
+                               struct property_type *property_types_addr)
+{
+        u32 cells = DT_DEFAULT_SIZE_CELLS;
+
+        if (parent_offset < 0 || !property_types_addr)
+                return cells;
+        struct fdt_property *prop = fdt_get_property(
+                fdt,
+                parent_offset,
+                property_types_addr[PROPERTY_TYPE_SIZE_CELLS].property_string);
+        if (prop && SWAP_ENDIANNESS_32(prop->len) >= sizeof(u32))
+                cells = SWAP_ENDIANNESS_32(*(u32 *)prop->data);
+        return cells;
+}
+
+static u64 fdt_read_number(const u32 *cell, u32 n)
+{
+        u64 r = 0;
+        u32 i;
+
+        for (i = 0; i < n; i++)
+                r = (r << 32) | SWAP_ENDIANNESS_32(cell[i]);
+        return r;
+}
+/*
+ * Compose into u64: at most two u32 cells fit per field. Wider
+ * bindings (e.g. PCI #address-cells = 3) need another API.
+ */
+error_t fdt_read_reg(const void *fdt, int offset, int parent_offset, int index,
+                     struct property_type *property_types_addr, u64 *addr,
+                     u64 *size)
+{
+        if (!fdt || !addr || !property_types_addr || offset < 0 || index < 0)
+                return -E_IN_PARAM;
+
+        struct fdt_property *prop = fdt_get_property(
+                fdt,
+                offset,
+                property_types_addr[PROPERTY_TYPE_REG].property_string);
+        if (!prop)
+                return -E_RENDEZVOS;
+
+        u32 addr_cells =
+                fdt_read_addr_cells(fdt, parent_offset, property_types_addr);
+        u32 size_cells =
+                fdt_read_size_cells(fdt, parent_offset, property_types_addr);
+        if (addr_cells == 0 || addr_cells > 2 || size_cells > 2)
+                return -E_RENDEZVOS;
+
+        u32 entry_cells = addr_cells + size_cells;
+        if (entry_cells == 0 || entry_cells > 4)
+                return -E_RENDEZVOS;
+
+        int off = index * (int)entry_cells;
+        u32 reg_len = SWAP_ENDIANNESS_32(prop->len);
+        if (reg_len < (u32)(off + (int)entry_cells) * sizeof(u32))
+                return -E_RENDEZVOS;
+
+        const u32 *src = (const u32 *)prop->data + off;
+        *addr = fdt_read_number(src, addr_cells);
+        if (size)
+                *size = size_cells ?
+                                fdt_read_number(src + addr_cells, size_cells) :
+                                0;
+        return REND_SUCCESS;
+}
+
+struct fdt_property *
+raw_get_prop_from_dtb(void *fdt, int offset, int parent_offset,
+                      struct property_type *property_types_addr,
+                      enum property_type_enum match_prop_type,
+                      const char *cmp_str,
+                      enum property_type_enum get_prop_type, u64 raw_get_mode,
+                      raw_get_prop_from_dtb_callback_t f)
+{
         struct fdt_property *prop;
         const char *property_name;
         const char *data;
-        const char *s;
-
         int property, node;
+
+        if (!property_types_addr || !cmp_str
+            || !property_type_valid(match_prop_type)
+            || !property_type_valid(get_prop_type))
+                return NULL;
+        const char *match_prop_name =
+                property_types_addr[match_prop_type].property_string;
+        const char *get_prop_name =
+                property_types_addr[get_prop_type].property_string;
+
         fdt_for_each_property_offset(property, fdt, offset)
         {
                 prop = (struct fdt_property *)fdt_offset_ptr(
@@ -292,7 +411,7 @@ struct fdt_property *raw_get_prop_from_dtb(
                 property_name =
                         fdt_string(fdt, SWAP_ENDIANNESS_32(prop->nameoff));
                 data = (const char *)(prop->data);
-                if (!strcmp(property_name, cmp_type_str)
+                if (!strcmp(property_name, match_prop_name)
                     && !strcmp_s(data, cmp_str, strlen(cmp_str))) {
                         goto find_node;
                 }
@@ -302,29 +421,24 @@ struct fdt_property *raw_get_prop_from_dtb(
                 struct fdt_property *prop_ptr =
                         raw_get_prop_from_dtb(fdt,
                                               node,
+                                              offset,
                                               property_types_addr,
+                                              match_prop_type,
                                               cmp_str,
-                                              cmp_type_str,
+                                              get_prop_type,
                                               raw_get_mode,
                                               f);
-                if ((raw_get_mode & DTB_RAW_GET_PROP_MODE_SINGLE) && prop_ptr)
+                if (raw_get_mode == DTB_RAW_GET_PROP_MODE_SINGLE && prop_ptr)
                         return prop_ptr;
         }
         return NULL;
 find_node:
-        fdt_for_each_property_offset(property, fdt, offset)
-        {
-                prop = (struct fdt_property *)fdt_offset_ptr(
-                        fdt, property, FDT_TAGSIZE);
-                s = fdt_string(fdt, SWAP_ENDIANNESS_32(prop->nameoff));
-
-                if (!strcmp(s, reg_str)) {
-                        if (raw_get_mode & DTB_RAW_GET_PROP_MODE_SINGLE) {
-                                return prop;
-                        } else {
-                                f(prop);
-                        }
-                }
-        }
+        prop = fdt_get_property(fdt, offset, get_prop_name);
+        if (!prop)
+                return NULL;
+        if (f)
+                f(fdt, offset, parent_offset, property_types_addr);
+        if (raw_get_mode == DTB_RAW_GET_PROP_MODE_SINGLE)
+                return prop;
         return NULL;
 }

@@ -16,6 +16,7 @@ struct device_node {
         struct tree_node dev_node;
         char* name;
         struct property* property;
+        int fdt_offset;
 };
 /**
  * @brief Global device-tree root set by @c build_device_tree.

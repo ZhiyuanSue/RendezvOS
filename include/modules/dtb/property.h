@@ -40,6 +40,12 @@ enum property_type_enum {
         PROPERTY_TYPE_OTHER,
         PROPERTY_TYPE_NUM
 };
+
+static inline int property_type_valid(enum property_type_enum type)
+{
+        return type > PROPERTY_TYPE_NONE && type < PROPERTY_TYPE_NUM;
+}
+
 struct property_type {
         char property_string[32];
         int property_type_enum;

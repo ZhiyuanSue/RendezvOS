@@ -1,6 +1,10 @@
+#include <common/stddef.h>
 #include <common/types.h>
 #include <modules/dtb/dev_tree.h>
+#include <modules/dtb/dtb.h>
 #include <modules/dtb/of.h>
+
+static const void *of_fdt;
 
 struct device_node *of_find_matching_node(struct device_node *from,
                                           const struct of_device_id *matches,
@@ -22,4 +26,32 @@ struct device_node *of_find_matching_node(struct device_node *from,
                 }
         }
         return NULL;
+}
+
+void of_set_fdt(const void *fdt)
+{
+        of_fdt = fdt;
+}
+
+error_t of_read_reg(const struct device_node *node, int index, u64 *addr,
+                    u64 *size)
+{
+        int parent_offset = -1;
+
+        if (!node || !addr || index < 0 || !of_fdt)
+                return -E_IN_PARAM;
+
+        if (node->dev_node.parent) {
+                struct device_node *parent = container_of(
+                        node->dev_node.parent, struct device_node, dev_node);
+                parent_offset = parent->fdt_offset;
+        }
+
+        return fdt_read_reg(of_fdt,
+                            node->fdt_offset,
+                            parent_offset,
+                            index,
+                            property_types,
+                            addr,
+                            size);
 }

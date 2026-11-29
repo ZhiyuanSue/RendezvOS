@@ -14,24 +14,21 @@
 extern u64 L2_table, L1_table;
 extern struct memory_regions m_regions;
 
-static void get_mem_prop_and_insert_region(struct fdt_property *fdt_prop)
+static void
+get_mem_prop_and_insert_regions(const void *fdt, int node, int parent,
+                                struct property_type *property_types_addr)
 {
-        const char *data = (const char *)(fdt_prop->data);
-        u_int32_t len = SWAP_ENDIANNESS_32(fdt_prop->len);
-        u32 *u32_data = (u32 *)data;
-        for (u_int32_t index = 0; index < len; index += sizeof(u32) * 4) {
-                u32 u32_1, u32_2, u32_3, u32_4;
-                u64 addr, mem_len;
-                u32_1 = SWAP_ENDIANNESS_32(*u32_data);
-                u32_data++;
-                u32_2 = SWAP_ENDIANNESS_32(*u32_data);
-                u32_data++;
-                addr = (((u64)u32_1) << 32) + u32_2;
-                u32_3 = SWAP_ENDIANNESS_32(*u32_data);
-                u32_data++;
-                u32_4 = SWAP_ENDIANNESS_32(*u32_data);
-                u32_data++;
-                mem_len = (((u64)u32_3) << 32) + u32_4;
+        u64 addr, mem_len;
+
+        for (int index = 0; fdt_read_reg(fdt,
+                                         node,
+                                         parent,
+                                         index,
+                                         property_types_addr,
+                                         &addr,
+                                         &mem_len)
+                            == REND_SUCCESS;
+             index++) {
                 print("[ Phy_Mem\t@\t< 0x%lx , 0x%lx >]\n",
                       addr,
                       addr + mem_len);
@@ -47,17 +44,16 @@ static void arch_get_memory_regions(void *fdt)
 {
         const char *memory_str = "memory\0";
 
-        const char *device_type_str =
-                property_types[PROPERTY_TYPE_DEVICE_TYPE].property_string;
-
         m_regions.memory_regions_init(&m_regions);
         raw_get_prop_from_dtb(fdt,
                               0,
+                              -1,
                               property_types,
+                              PROPERTY_TYPE_DEVICE_TYPE,
                               memory_str,
-                              device_type_str,
-                              0,
-                              get_mem_prop_and_insert_region);
+                              PROPERTY_TYPE_REG,
+                              DTB_RAW_GET_PROP_MODE_MUL,
+                              get_mem_prop_and_insert_regions);
 }
 void arch_init_pmm(struct setup_info *arch_setup_info,
                    vaddr *next_region_phy_start)

@@ -3,6 +3,7 @@
 #include <common/bit.h>
 #include <common/stddef.h>
 #include <modules/dtb/dtb.h>
+#include <modules/dtb/of.h>
 #include <modules/log/log.h>
 #include <rendezvos/limits.h>
 #include <rendezvos/mm/vmm.h>
@@ -242,23 +243,21 @@ static const struct gic_chip gic_v2_chip = {
 
 error_t gic_v2_bind(struct device_node *node)
 {
-        struct property *reg_prop;
-        u64 gic_regs[4];
+        u64 dist_base, dist_len, cpu_base, cpu_len;
 
         if (!node)
                 return -E_IN_PARAM;
 
-        reg_prop = dev_node_find_property(node, "reg", 4);
-        if (!reg_prop) {
-                print("[ GIC ] GICv2 node missing reg\n");
+        if (of_read_reg(node, 0, &dist_base, &dist_len) != REND_SUCCESS
+            || of_read_reg(node, 1, &cpu_base, &cpu_len) != REND_SUCCESS) {
+                print("[ GIC ] GICv2 node missing or bad reg\n");
                 return -E_RENDEZVOS;
         }
 
-        property_read_u64_arr(reg_prop, gic_regs, 4);
-        map_gic_range(gic_regs[0], gic_regs[1]);
-        map_gic_range(gic_regs[2], gic_regs[3]);
-        gicd_v2 = (struct gic_distributor *)KERNEL_PHY_TO_VIRT(gic_regs[0]);
-        gicc_v2 = (struct gic_cpu_interface *)KERNEL_PHY_TO_VIRT(gic_regs[2]);
+        map_gic_range(dist_base, dist_len);
+        map_gic_range(cpu_base, cpu_len);
+        gicd_v2 = (struct gic_distributor *)KERNEL_PHY_TO_VIRT(dist_base);
+        gicc_v2 = (struct gic_cpu_interface *)KERNEL_PHY_TO_VIRT(cpu_base);
 
         gic = gic_v2_chip;
         return REND_SUCCESS;

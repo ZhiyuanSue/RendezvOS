@@ -7,6 +7,7 @@
 #include <common/endianness.h>
 #include <common/mm.h>
 #include <modules/dtb/dtb.h>
+#include <modules/dtb/of.h>
 #include <modules/dtb/print_property.h>
 #include <modules/log/log.h>
 #include <arch/aarch64/psci/psci.h>
@@ -181,6 +182,9 @@ struct device_node *build_device_tree(struct allocator *malloc,
         curr_node = malloc->m_alloc(malloc, sizeof(struct device_node));
         curr_node->name = ch;
         curr_node->property = NULL;
+        curr_node->fdt_offset = offset;
+        if (!parent)
+                of_set_fdt(fdt);
 
         if (parent) {
                 tree_node_insert(&parent->dev_node, &curr_node->dev_node);
@@ -234,31 +238,31 @@ static void arch_enumerate_cpus(void)
 #endif
         struct device_node *cpu_node = dev_node_find_by_type(NULL, "cpu");
         while (cpu_node) {
-                struct property *reg_prop =
-                        dev_node_find_property(cpu_node, "reg", 4);
-                if (!reg_prop) {
-                        pr_error(
-                                "[ SMP ] cannot find reg property in cpu node\n");
-                        goto next_cpu_node;
-                }
                 struct property *method_prop =
                         dev_node_find_property(cpu_node, "enable-method", 14);
                 if (!method_prop) {
                         pr_error("[ SMP ] cpu node missing enable-method\n");
                         goto next_cpu_node;
                 }
-                char *method_str;
+                char *method_str = NULL;
                 property_read_string(method_prop, &method_str);
+				if (!method_str) {
+                        pr_error("[ SMP ] cpu enable-method unreadable\n");
+                        goto next_cpu_node;
+                }
                 if (strcmp_s(method_str, "psci", 5)) {
                         pr_error(
                                 "[ SMP ] we only support psci smp setup method now\n");
                         goto next_cpu_node;
                 }
-                u32 reg_val;
-                if (property_read_u32(reg_prop, &reg_val))
+                u64 reg_val;
+                if (of_read_reg(cpu_node, 0, &reg_val, NULL) != REND_SUCCESS) {
+                        pr_error(
+                                "[ SMP ] cannot read reg property in cpu node\n");
                         goto next_cpu_node;
+                }
 
-                cpu_hwid_t hwid = (cpu_hwid_t)reg_val;
+                cpu_hwid_t hwid = (cpu_hwid_t)MPIDR_HWID(reg_val);
                 if (hwid == cpu_hw_id(BSP_ID)) {
                         per_cpu(cpu_device_node, BSP_ID) = cpu_node;
                         goto next_cpu_node;

@@ -23,6 +23,10 @@ void arch_start_smp(struct setup_info* arch_setup_info)
 #endif
         if (NR_CPU <= 1)
                 return;
+        if (!psci_func.enable || !psci_func.cpu_on) {
+                pr_error("[ SMP ] psci not ready for cpu_on\n");
+                return;
+        }
 
         arch_irq_local_disable();
         for (int cpu = 0; cpu < NR_CPU; cpu++) {

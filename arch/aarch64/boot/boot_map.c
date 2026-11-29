@@ -17,6 +17,25 @@ extern void boot_Error();
  address
  * @uart_len the ptr that the upper level function get the uart len
  */
+static u64 boot_uart_reg_addr = 0;
+static u64 boot_uart_reg_len = 0;
+
+static void boot_uart_read_callback(const void *fdt, int node, int parent,
+                                    struct property_type *property_types_addr)
+{
+        u64 *addr_p =
+                (u64 *)KERNEL_VIRT_TO_PHY((u64)&boot_uart_reg_addr);
+        u64 *len_p = (u64 *)KERNEL_VIRT_TO_PHY((u64)&boot_uart_reg_len);
+
+        (void)fdt_read_reg(fdt,
+                           node,
+                           parent,
+                           0,
+                           property_types_addr,
+                           addr_p,
+                           len_p);
+}
+
 static void boot_get_uart_info(struct setup_info *setup_info_paddr,
                                u64 *uart_phy_addr, u64 *uart_len,
                                struct property_type *property_types)
@@ -35,37 +54,24 @@ static void boot_get_uart_info(struct setup_info *setup_info_paddr,
         uart_compatible[7] = '1';
         uart_compatible[8] = '1';
         uart_compatible[9] = '\0';
-        char *compatible_type_str =
-                property_types_paddr[PROPERTY_TYPE_COMPATIBLE].property_string;
-        struct fdt_property *uart_prop_ptr =
-                raw_get_prop_from_dtb((void *)(setup_info_paddr->dtb_ptr),
-                                      0,
-                                      property_types_paddr,
-                                      uart_compatible,
-                                      compatible_type_str,
-                                      DTB_RAW_GET_PROP_MODE_SINGLE,
-                                      NULL);
-        if (!uart_prop_ptr || *uart_len > MIDDLE_PAGE_SIZE)
+
+        u64 *addr_p = (u64 *)KERNEL_VIRT_TO_PHY((u64)&boot_uart_reg_addr);
+        u64 *len_p = (u64 *)KERNEL_VIRT_TO_PHY((u64)&boot_uart_reg_len);
+        struct fdt_property *uart_prop_ptr = raw_get_prop_from_dtb(
+                (void *)(setup_info_paddr->dtb_ptr),
+                0,
+                -1,
+                property_types_paddr,
+                PROPERTY_TYPE_COMPATIBLE,
+                uart_compatible,
+                PROPERTY_TYPE_REG,
+                DTB_RAW_GET_PROP_MODE_SINGLE,
+                (raw_get_prop_from_dtb_callback_t)KERNEL_VIRT_TO_PHY(
+                        (u64)boot_uart_read_callback));
+        if (!uart_prop_ptr || *len_p == 0 || *len_p > MIDDLE_PAGE_SIZE)
                 boot_Error(); /*not find uart, or uart len is tooo large*/
-
-        const char *data = (const char *)(uart_prop_ptr->data);
-
-        u_int32_t len = SWAP_ENDIANNESS_32(uart_prop_ptr->len);
-
-        u32 *u32_data = (u32 *)data;
-        for (u_int32_t index = 0; index < len; index += sizeof(u32) * 4) {
-                u32 u32_1, u32_2, u32_3, u32_4;
-                u32_1 = SWAP_ENDIANNESS_32(*u32_data);
-                u32_data++;
-                u32_2 = SWAP_ENDIANNESS_32(*u32_data);
-                u32_data++;
-                *uart_phy_addr = (((u64)u32_1) << 32) + u32_2;
-                u32_3 = SWAP_ENDIANNESS_32(*u32_data);
-                u32_data++;
-                u32_4 = SWAP_ENDIANNESS_32(*u32_data);
-                u32_data++;
-                *uart_len = (((u64)u32_3) << 32) + u32_4;
-        }
+        *uart_phy_addr = *addr_p;
+        *uart_len = *len_p;
 }
 /*
  * @brief in AArch64 boot, we need to build the page table before begin the vm
