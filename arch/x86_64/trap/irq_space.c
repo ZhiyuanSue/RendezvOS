@@ -2,6 +2,8 @@
 #include <rendezvos/smp/percpu.h>
 #include <common/atomic.h>
 
+error_t irq_space_ioapic_register(void);
+
 /*
  * Shared IDT delivery map: local_irq_id → arch_global_irq * (all x86 spaces).
  */
@@ -58,4 +60,9 @@ bool arch_irq_space_bind_local(struct irq_space *space, cpu_id_t cpu_id,
                 return true;
         }
         return atomic64_cas(cell, 0, (u64)(uintptr_t)entry) == 0;
+}
+
+error_t arch_irq_spaces_register(void)
+{
+        return irq_space_ioapic_register();
 }

@@ -7,7 +7,6 @@
 #include <rendezvos/mm/mm_kernel_utils.h>
 #include <rendezvos/mm/vmm.h>
 #include <rendezvos/smp/percpu.h>
-#include <arch/x86_64/trap/irq_space.h>
 
 struct ioapic *ioapics;
 size_t nr_ioapics;
@@ -138,15 +137,10 @@ size_t ioapic_nr_gsi(void)
 
 error_t ioapic_init(void)
 {
-        error_t e;
-
         if (!ioapics || !nr_ioapics)
                 return REND_SUCCESS;
 
-        e = ioapic_probe_all();
-        if (e != REND_SUCCESS)
-                return e;
-        return irq_space_ioapic_register();
+        return ioapic_probe_all();
 }
 
 error_t ioapic_configure_rte(gsi_id_t gsi, u8 vector, u8 dest_apic_id,

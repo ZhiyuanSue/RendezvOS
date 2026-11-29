@@ -23,6 +23,15 @@
 #define GIC_PPI_END   31
 #define GIC_SPI_START 32
 #define GIC_SPI_END   1019
+#define GIC_NR_SPI \
+        ((u32)GIC_SPI_END - (u32)GIC_SPI_START + 1u)
+/* IAR special / spurious (not SPI); claimed by irq_space_gic_extra. */
+#define GIC_EXTRA_INTID_START 1020
+#define GIC_EXTRA_INTID_END   1023
+#define GIC_EXTRA_NR_INTID \
+        ((u32)GIC_EXTRA_INTID_END - (u32)GIC_EXTRA_INTID_START + 1u)
+#define GIC_SPURIOUS_INTID GIC_EXTRA_INTID_END
+#define GIC_EXTRA_GID_BASE GIC_NR_SPI
 
 /*
  * GIC Device Tree interrupt specifier (#interrupt-cells = 3):

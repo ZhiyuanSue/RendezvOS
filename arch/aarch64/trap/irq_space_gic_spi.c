@@ -57,8 +57,8 @@ gic_spi_space_lookup_global_irq_id(struct irq_space *space,
         return &entries[global_irq_id - space->global_irq_id_base];
 }
 
-struct arch_global_irq *arch_irq_entry_from_local(cpu_id_t cpu_id,
-                                                  local_irq_id_t local_irq_id)
+struct arch_global_irq *gic_spi_entry_from_local(cpu_id_t cpu_id,
+                                                local_irq_id_t local_irq_id)
 {
         size_t hw_irq;
         global_irq_id_t global_irq_id;
@@ -67,8 +67,6 @@ struct arch_global_irq *arch_irq_entry_from_local(cpu_id_t cpu_id,
         if (!gic_spi_space)
                 return NULL;
         hw_irq = AARCH64_TRAP_ID_TO_IRQ(local_irq_id);
-        if (hw_irq < (size_t)GIC_SPI_START || hw_irq > (size_t)GIC_SPI_END)
-                return NULL;
         global_irq_id = (global_irq_id_t)(hw_irq - (size_t)GIC_SPI_START);
         return gic_spi_space_lookup_global_irq_id(gic_spi_space, global_irq_id);
 }
@@ -115,8 +113,11 @@ static void gic_spi_space_destroy_priv(struct irq_space *space)
         space->priv = NULL;
 }
 
-error_t irq_space_gic_spi_register(size_t nr_spi)
+error_t irq_space_gic_spi_register(void)
 {
+        if (!gic.nr_spi)
+                return -E_RENDEZVOS;
+        size_t nr_spi = (size_t)gic.nr_spi();
         if (!nr_spi)
                 return -E_IN_PARAM;
 

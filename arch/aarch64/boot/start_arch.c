@@ -324,7 +324,7 @@ error_t arch_start_platform(struct setup_info *arch_setup_info)
         if (e != REND_SUCCESS)
                 return e;
         gic.init_distributor();
-        return irq_space_gic_spi_register(gic.nr_spi());
+        return arch_irq_spaces_register();
 }
 /*
  * @brief the arch_start_core function is used for each core start,

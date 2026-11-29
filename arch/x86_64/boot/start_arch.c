@@ -193,6 +193,9 @@ error_t arch_start_platform(struct setup_info *arch_setup_info)
         e = ioapic_init();
         if (e != REND_SUCCESS)
                 goto arch_start_platform_error;
+        e = arch_irq_spaces_register();
+        if (e != REND_SUCCESS)
+                goto arch_start_platform_error;
         /*alloc a pci root node without any info*/
         pci_root = malloc->m_alloc(malloc, sizeof(struct pci_node));
         e = pci_scan_all(pci_tree_build_callback, pci_root);

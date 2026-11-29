@@ -178,7 +178,7 @@ static void gicd_v2_pending_clr(u32 irq_num)
 
 static u32 gic_v2_nr_spi(void)
 {
-        return (u32)(GIC_SPI_END - GIC_SPI_START + 1);
+        return GIC_NR_SPI;
 }
 
 static void gic_v2_init_distributor(void)

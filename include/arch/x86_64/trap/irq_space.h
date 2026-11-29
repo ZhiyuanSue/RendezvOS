@@ -50,7 +50,7 @@ struct ioapic;
  * (IOAPIC space: GSI). @c ioapic caches the chip for EOI; GSI for
  * enable/disable is the entry index in @c space->priv (+ base).
  * Dispatch: local_irq_id → per-CPU map → space entry.
- * Topology filled by @c irq_space_ioapic_register.
+ * Topology filled by @c arch_irq_spaces_register (IOAPIC only space today).
  */
 struct arch_global_irq {
         GLOBAL_IRQ_COMMON
@@ -74,7 +74,7 @@ bool arch_irq_space_bind_local(struct irq_space *space, cpu_id_t cpu_id,
                                local_irq_id_t local_irq_id,
                                struct arch_global_irq *entry);
 
-/** Register the IOAPIC GSI irq_space (after @c ioapic probe). */
-error_t irq_space_ioapic_register(void);
+/** Register all x86 irq_spaces. */
+error_t arch_irq_spaces_register(void);
 
 #endif /* _RENDEZVOS_X86_64_IRQ_SPACE_H_ */

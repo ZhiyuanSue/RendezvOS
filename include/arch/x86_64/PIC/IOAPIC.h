@@ -147,8 +147,7 @@ error_t ioapic_get_entry_from_gsi(gsi_id_t gsi, struct ioapic **ioapic_entry_out
 /**
  * @brief init ioapic data and structures.
  *
- * Requires @c ioapics[] from @c arch_parser_madt. After probe, registers the
- * IOAPIC irq_space (@c irq_space_ioapic_register).
+ * Requires @c ioapics[] from @c arch_parser_madt. 
  */
 error_t ioapic_init(void);
 

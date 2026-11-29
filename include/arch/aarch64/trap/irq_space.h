@@ -22,7 +22,8 @@
 
 /*
  * LOCAL: [0, ALLOC_LO) = EC + SGI/PPI (structural).
- * GLOBAL / delivery: SPI via space ops; local_irq_id = INTID + offset.
+ * GLOBAL / delivery: SPI + GIC extra (1020–1023) via space ops;
+ * local_irq_id = INTID + offset.
  */
 #define NR_ARCH_LOCAL_IRQ ARCH_IRQ_ID_ALLOC_LO
 #define NR_IRQ            NR_ARCH_LOCAL_IRQ /* compat */
@@ -32,10 +33,11 @@ struct arch_global_irq {
         GLOBAL_IRQ_COMMON
 };
 
+/* Formula delivery: INTID range table → space lookup. */
 struct arch_global_irq *arch_irq_entry_from_local(cpu_id_t cpu_id,
                                                   local_irq_id_t local_irq_id);
 
-/* Register the GIC SPI irq_space */
-error_t irq_space_gic_spi_register(size_t nr_spi);
+/* Register all aarch64 irq_spaces. */
+error_t arch_irq_spaces_register(void);
 
 #endif /* _RENDEZVOS_AARCH64_IRQ_SPACE_H_ */
