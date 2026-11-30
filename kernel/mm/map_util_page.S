@@ -1,4 +1,4 @@
-	.section .boot.map_util
+	.section .boot.map_util,"aw"
 	.p2align 12
 	.global MAP_L1_table
 MAP_L1_table:

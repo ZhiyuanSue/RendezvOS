@@ -58,7 +58,7 @@ trap_exit_from_kernel\@:
 	iretq
 .endm
 
-	.section	.trap.vec
+	.section	.trap.vec,"ax"
 	.global	trap_0
 trap_0:
 	trap_entry 0 1
@@ -1340,7 +1340,7 @@ trap_255:
 	call trap_handler
 	trap_exit
 
-	.section	.data.trap.vec
+	.section	.data.trap.vec,"aw"
 	.global	trap_vec
 	.p2align 3
 trap_vec:
@@ -1601,7 +1601,7 @@ trap_vec:
 	.quad	trap_254
 	.quad	trap_255
 
-	.section	.data.trap.trap_vec_table
+	.section	.data.trap.trap_vec_table,"aw"
 	.global	trap_vec_table
 	.align	0x10
 trap_vec_table:

@@ -47,7 +47,7 @@
 .endm
 
 /*code under 32bit*/
-	.section .boot
+	.section .boot,"ax"
 	.global _start
 	.p2align 2
 .code32
@@ -190,7 +190,7 @@ ERROR_CPUID:
 
 	
 /*code under 64bit*/
-	.section .boot_64
+	.section .boot_64,"ax"
 .code64
 x86_64_entry:
 	movabs	$(set_segments),%rax
@@ -214,7 +214,7 @@ clean_tmp_page_table:
 	movabs	%rax,(L0_table)
 	ret
 
-	.section .boot.ap_code
+	.section .boot.ap_code,"ax"
 	.p2align 12
 	.global ap_start
 .code16
@@ -289,7 +289,7 @@ ap_start_end:
 
 
 /* some infomation under 32 bit*/	
-	.section .boot.data
+	.section .boot.data,"aw"
 	.p2align 3
 	.global setup_info
 setup_info:
@@ -325,7 +325,7 @@ tmp_gdt_desc:
 
 
 /**/
-	.section .boot.page
+	.section .boot.page,"aw"
 	.p2align 12
 	.global L0_table
 L0_table:

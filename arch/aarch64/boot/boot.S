@@ -3,7 +3,7 @@
 #include <arch/aarch64/sys_ctrl_def.h>
 /* some definations */
 
-	.section	.boot
+	.section	.boot,"ax"
 	.global	_start
 _start:
 _boot_header:
@@ -237,7 +237,7 @@ ap_set_stack_virt:
 
 /*======data======*/	
 
-	.section .boot.data
+	.section .boot.data,"aw"
 	.p2align	4	/*2^4=16*/
 	.global setup_info
 setup_info:
@@ -251,7 +251,7 @@ setup_info:
 	.quad	0	/*ap_boot_stack_ptr*/
 	.quad	0	/*cpu id*/
 
-	.section .boot.page
+	.section .boot.page,"aw"
 	.p2align	12	/*2^12=4K*/
 	/*we just use 48bit page and the 4K*/
 	.global	L0_table
@@ -271,7 +271,7 @@ L3_table:
 boot_Error:
 	b	boot_Error
 
-	.section .boot_stack
+	.section .boot_stack,"aw"
 	.p2align	12	/*2^12=4096*/
 	.global boot_stack
 boot_stack:
