@@ -45,22 +45,13 @@ void psci_init(void)
         char* cpu_suspend_char = "cpu_suspend";
         struct device_node* node =
                 dev_node_find_by_compatible(NULL, compatible);
-        if (!node) {
-                print("[ PSCI ] cannot find psci node in dtb\n");
-                psci_func.enable = false;
-                return;
-        }
+        if (!node)
+                goto psci_init_fail;
         struct property* prop = dev_node_find_property(node, method, 7);
-        if (!prop) {
-                print("[ PSCI ] cannot find method property in this node\n");
-                psci_func.enable = false;
-                return;
-        }
-        if (property_read_string(prop, &method_name)) {
-                print("[ PSCI ] property read string error\n");
-                psci_func.enable = false;
-                return;
-        }
+        if (!prop)
+                goto psci_init_fail;
+        if (property_read_string(prop, &method_name))
+                goto psci_init_fail;
         if (!strcmp(method_name, method_smc)) {
                 psci_call_type = psci_call_smc;
                 psci_call_func = psci_smc;
@@ -70,48 +61,39 @@ void psci_init(void)
                 psci_call_func = psci_hvc;
                 print("[ PSCI ] use hvc call\n");
         } else {
-                print("[ PSCI ] unknown psci call method\n");
-                psci_func.enable = false;
-                return;
+                goto psci_init_fail;
         }
-        psci_func.enable = true;
         psci_func.version = psci_version;
         psci_func.system_off = psci_system_off;
         psci_func.system_reset = psci_system_reset;
 
         prop = dev_node_find_property(node, migrate_char, 8);
-        if (!prop) {
-                print("[ PSCI ] cannot find migrate property in this node\n");
-                return;
-        } else {
-                psci_func.migrate = psci_migrate_64;
-        }
+        if (!prop)
+                goto psci_init_fail;
+        psci_func.migrate = psci_migrate_64;
 
         prop = dev_node_find_property(node, cpu_on_char, 7);
-        if (!prop) {
-                print("[ PSCI ] cannot find cpu on property in this node\n");
-                return;
-        } else {
-                psci_func.cpu_on = psci_cpu_on_64;
-        }
+        if (!prop)
+                goto psci_init_fail;
+        psci_func.cpu_on = psci_cpu_on_64;
 
         prop = dev_node_find_property(node, cpu_off_char, 8);
-        if (!prop) {
-                print("[ PSCI ] cannot find cpu off property in this node\n");
-                return;
-        } else {
-                psci_func.cpu_off = psci_cpu_off;
-        }
+        if (!prop)
+                goto psci_init_fail;
+        psci_func.cpu_off = psci_cpu_off;
 
         prop = dev_node_find_property(node, cpu_suspend_char, 12);
-        if (!prop) {
-                print("[ PSCI ] cannot find cpu suspend property in this node\n");
-                return;
-        } else {
-                psci_func.cpu_suspend_64 = psci_cpu_suspend_64;
-        }
+        if (!prop)
+                goto psci_init_fail;
+        psci_func.cpu_suspend_64 = psci_cpu_suspend_64;
 
+        psci_func.enable = true;
         psci_print_version();
+        return;
+
+psci_init_fail:
+        print("[ PSCI ] init failed\n");
+        psci_func.enable = false;
 }
 u32 psci_version(void)
 {

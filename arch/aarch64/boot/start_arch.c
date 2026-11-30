@@ -180,6 +180,8 @@ struct device_node *build_device_tree(struct allocator *malloc,
         ch = (char *)fdt + fdt_off_dt_struct(fdt) + offset + FDT_TAGSIZE;
 
         curr_node = malloc->m_alloc(malloc, sizeof(struct device_node));
+        if (!curr_node)
+                return NULL;
         curr_node->name = ch;
         curr_node->property = NULL;
         curr_node->fdt_offset = offset;
@@ -204,6 +206,8 @@ struct device_node *build_device_tree(struct allocator *malloc,
                 if (p_type) {
                         curr_property = malloc->m_alloc(
                                 malloc, sizeof(struct property));
+                        if (!curr_property)
+                                return NULL;
 
                         curr_property->name = (char *)property_name;
                         curr_property->data = prop->data;
@@ -220,7 +224,8 @@ struct device_node *build_device_tree(struct allocator *malloc,
 
         fdt_for_each_subnode(node, fdt, offset)
         {
-                build_device_tree(malloc, curr_node, fdt, node, depth + 1);
+                if (!build_device_tree(malloc, curr_node, fdt, node, depth + 1))
+                        return NULL;
         }
         return curr_node;
 }
@@ -297,6 +302,8 @@ error_t arch_start_platform(struct setup_info *arch_setup_info)
                                               ->boot_dtb_header_base_addr);
         device_root =
                 build_device_tree(malloc, NULL, (void *)dtb_header_ptr, 0, 0);
+        if (!device_root)
+                return -E_RENDEZVOS;
         // print_device_tree(device_root);
         struct device_node *cmdline_node =
                 dev_node_find_by_name(device_root, "chosen");

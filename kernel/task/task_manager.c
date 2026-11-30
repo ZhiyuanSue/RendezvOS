@@ -27,6 +27,8 @@ Task_Manager* new_task_manager(void)
         struct allocator* cpu_kallocator = percpu(kallocator);
         Task_Manager* tm = (Task_Manager*)(cpu_kallocator->m_alloc(
                 cpu_kallocator, sizeof(Task_Manager)));
+        if (!tm)
+                return NULL;
         choose_schedule(tm);
         lock_init_cas(&tm->sched_lock);
         INIT_LIST_HEAD(&(tm->sched_thread_list));

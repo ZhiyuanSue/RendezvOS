@@ -2,9 +2,9 @@
 
 v0.1 · 2026-10-03
 
-本篇对应的源码是：`arch/aarch64/boot/boot.S`、`boot_map.c`、`start_arch.c`、`boot/smp.c`（只含按设备树调用 `cpu_on` 的架构侧），以及 `arch/aarch64/psci/psci.c`、`include/arch/aarch64/boot/arch_setup.h`。
+本篇对应的源码是：`arch/aarch64/boot/boot.S`、`boot_map.c`、`start_arch.c`（含 `arch_enumerate_cpus`）、`boot/smp.c`（仅 PSCI 唤醒），以及 `arch/aarch64/psci/psci.c`、`include/arch/aarch64/boot/arch_setup.h`。
 
-下文把最先起来的核叫 **BSP**，其余核叫 **AP**。整机何时调用 `prepare_arch` 等四个架构函数，见启动总览（`02-启动流程总览.md`）；链接脚本见构建篇（`01-构建与链接.md`）。设备树整棵树怎么解析，见 DTB 篇（`36-DTB与设备树-aarch64.md`）。运行期中断见 GIC 篇（`27-平台中断-aarch64-GIC.md`）。谁调用 `cpu_on`、第三个参数传什么，见 SMP 篇（`28-SMP启动与处理器拓扑.md`）和 PSCI 篇（`39-PSCI与处理器电源-aarch64.md`）——本篇只解释入口寄存器和页表由 BSP 先建成什么样。
+下文把最先起来的核叫 **BSP**，其余核叫 **AP**。整机何时调用 `prepare_arch` 等四个架构函数，见启动总览（`02-启动流程总览.md`）；链接脚本见构建篇（`01-构建与链接.md`）。设备树整棵树怎么解析，见 DTB 篇（`36-DTB与设备树-aarch64.md`）。运行期中断见 GIC 篇（`27-平台中断-aarch64-GIC.md`）。CPU 枚举与 `cpu_on` 编排见 SMP 篇（`28-SMP启动与处理器拓扑.md`）和 PSCI 篇（`39-PSCI与处理器电源-aarch64.md`）——本篇只解释入口寄存器和页表由 BSP 先建成什么样。
 
 建议的读法：若对「异常级、TTBR0/TTBR1、设备树、PSCI」不熟，先看 §4.6，再回头看布局和流程；§6 按时间往下走，不必在流程里回头翻手册。
 
@@ -18,7 +18,7 @@ v0.1 · 2026-10-03
 
 跟 x86 盯住大约 1 MiB 不同，ARM 的加载点可以随板子变。本仓库用链接脚本的 `kernel_start_offset` 对齐当前目标（virt 上就是 `0x40080000`），并用 Image 头里的 `text_offset` 和 magic，让装载器认出这是一份合法的 arm64 内核镜像。
 
-设备树整树、命令行、PSCI 方法表、GIC 分发器故意不塞进这段汇编：它们要么要在 MMU 打开之后才能用高半地址安心访问，要么需要内核堆。`prepare_arch` 只给拷好的 DTB 补一张高半大页并校验头；`phy_mm_init` 再按设备树里的内存去建可用区；有了堆之后 `arch_start_platform` 全机做一次设备树、PSCI 和 GIC 分发器；每个核自己的 GIC CPU 接口、时间和系统调用入口放在 `arch_start_core`。
+设备树整树、命令行、PSCI 方法表、CPU 枚举、GIC 分发器故意不塞进这段汇编：它们要么要在 MMU 打开之后才能用高半地址安心访问，要么需要内核堆。`prepare_arch` 只给拷好的 DTB 补一张高半大页并校验头；`phy_mm_init` 再按设备树里的内存去建可用区；有了堆之后 `arch_start_platform` 全机做一次设备树、PSCI、CPU 枚举和 GIC 分发器；每个核自己的 GIC CPU 接口、时间和系统调用入口放在 `arch_start_core`。
 
 从 EL2/EL3 降到 EL1 的完整路径还没做完（evolution **E8**）。QEMU virt 进来时往往已经在 EL1，日常几乎踩不到那段没写完的代码。
 
@@ -139,7 +139,7 @@ GIC 分成全机一份的**分发器**和跟着核走的 **CPU 接口**。分发
 
 `sel_stack` 置 `SPSel`，选用当前异常级自己的栈指针，避免早期误用还没准备好的 EL0 栈。`set_stack` 把 SP 设为 `boot_stack + 0x10000`：开 MMU 前这是物理地址，开 MMU 并跳高半后再调一次时，`adr` 已是虚地址。
 
-C 代码起来之后，要给这颗启动核一个软件编号，并启用它的 per-CPU 区（用 `TPIDR_EL1` 指向那一块，见 §4.6）。`arch_cpu_info` **把 `BSP_ID` 固定写成 0**，并不把 `MPIDR_EL1` 的亲和性当槽号；`cmain` 先做这一步，再 `arch_enable_percpu(BSP_ID)`。以后若 DTB 里 BSP 的 `reg` 不是 0，这个约定就要一起改，见启动总览 §10。
+C 代码起来之后，要给这颗启动核启用 per-CPU 区（用 `TPIDR_EL1` 指向那一块，见 §4.6）。`BSP_ID` 定义时即为 **0**；`arch_cpu_info` 读 `MPIDR_EL1`，把亲和性的映射放进 `cpu_hw_map[BSP_ID]`（不改写 `BSP_ID`）。`cmain` 在 `arch_cpu_info` 之后 `arch_enable_percpu(BSP_ID)`。DT 里 BSP 的 `reg` **不必为 0**——枚举时用 `hwid == cpu_hw_id(BSP_ID)` 认出自己（见 SMP 篇 `28`）。
 
 ### 4.6 启动用到的硬件基础
 
@@ -224,7 +224,7 @@ ARM 二次核一般不走 x86 那种「往低 1 MiB 发 SIPI」。常见是固
 
 #### `MPIDR` 不是软件 cpu_id
 
-`MPIDR_EL1` 是硬件亲和性（哪颗核、是否多线程）。`arch_cpu_info` **只记下** MT/U 两位，软件 **`BSP_ID` 固定为 0**，并不把 affinity 当 percpu 下标。这是软件约定。
+`MPIDR_EL1` 是硬件亲和性（哪颗核、是否多线程）。`arch_cpu_info` 记下 MT/U，并把 affinity 放进 `cpu_hw_map[BSP_ID]` 的映射；软件 **`BSP_ID` 恒为 0**，并不把 affinity 当 percpu 下标。
 
 #### 本核数据：`TPIDR_EL1`
 
@@ -264,7 +264,8 @@ aarch64 上标量浮点与 AdvSIMD（NEON）共用 **`V0`–`V31`**（汇编里�
 | `boot.S` | Image 头、`drop_to_el1`、`init_mmu`、清 BSS、BSP/AP 入口、`setup_info` |
 | `boot_map.c` | MMU 关闭时的四级表、UART Device 映射、DTB 物理拷贝 |
 | `start_arch.c` | 四个与 ISA 同名的 C 钩子 |
-| `boot/smp.c` | 遍历 DTB `cpu` 节点并 `cpu_on`；编排见 SMP 篇 |
+| `boot/start_arch.c` 的 `arch_enumerate_cpus` | DT `cpu` → 稠密 map / `NR_CPU`；见 SMP 篇 |
+| `boot/smp.c` | 串行 `cpu_on` 启动 + 超时；编排见 SMP 篇 |
 | `psci.c` | `psci_init` 填的方法表；细节见 PSCI 篇 |
 
 GAS 的 `.align n`：在 **aarch64 上按 2ⁿ 对齐**（`.align 4` 是 16 字节）。x86 上同一写法按 **n 字节**。把 x86 的 `.align 16` 抄过来，这里会对齐到 64 KiB。跨架构请用 `.balign`（按字节）或 `.p2align`（按 2 的幂）。x86 侧见 `04-平台启动-x86_64.md` §5。
@@ -295,9 +296,9 @@ GAS 的 `.align n`：在 **aarch64 上按 2ⁿ 对齐**（`.align 4` 是 16 字�
 
 `prepare_arch` 此时 MMU 已开，可以用高半地址访问早期表。内部的 `map_dtb` 把虚地址取 `map_end_virt_addr` 按 2 MiB **向上**对齐，物理地址取当前 `dtb_ptr` 按 2 MiB **向下**对齐，在已有的 `L2_table` 上写一条 2 MiB huge 映射，令 `boot_dtb_header_base_addr = dtb_ptr + (vaddr - paddr)`，再把 `map_end` 往后推一个 2 MiB。然后对这个虚地址做 `fdt_check_header`。它不遍历整棵树，也不读 `bootargs`——那些要等堆起来之后，由 `arch_start_platform` 去做。
 
-`arch_cpu_info` 不用它的参数。它读 `MPIDR_EL1`，只把多线程（MT）和是否单核（U）记进全局 `cpu_info`，再把 `BSP_ID` 固定写成 0。不把硬件亲和性当软件编号。
+`arch_cpu_info` 不用它的参数。它读 `MPIDR_EL1`，把多线程（MT）和是否单核（U）记进全局 `cpu_info`，并 `set_cpu_hw_id(BSP_ID, MPIDR affinity)` 设置BSP映射到那个具体cpu上。`BSP_ID` 保持 0，不把硬件亲和性当软件编号。
 
-`arch_start_platform` 必须在虚拟内存和堆起来之后，并用 BSP 的堆。它从已映射的 DTB 头递归建成全局 `device_root`；在名为 `chosen` 的节点里找 `bootargs` 赋给 `cmdline_ptr`（没有节点或没有属性只打印，**不失败**）；再 `psci_init` 填 PSCI 调用方法；然后 `gic_probe()`（DT compatible 表绑定驱动）加 `gic.init_distributor()`，只初始化分发器；最后 `irq_space_gic_spi_register(gic.nr_spi())` 注册 SPI irq_space。CPU 接口不在这里。缺 cmdline 不失败；`gic_probe` / 申请失败则把错误码交回。AP 不会进这个函数。
+`arch_start_platform` 必须在虚拟内存和堆起来之后，并用 BSP 的堆。它从已映射的 DTB 头递归建成全局 `device_root`；在名为 `chosen` 的节点里找 `bootargs` 赋给 `cmdline_ptr`（没有节点或没有属性只打印，**不失败**）；再 `psci_init` 填 PSCI 调用方法；然后 `arch_enumerate_cpus`（DT→`cpu_hw_map` / `NR_CPU`）确定CPU数量；再 `gic_probe()`（DT compatible 表绑定驱动）加 `gic.init_distributor()`，只初始化分发器；最后 `arch_irq_spaces_register()`（表驱动注册：SPI的space + GIC extra space（1020–1023））。CPU 接口不在这里。缺 cmdline 不失败；`gic_probe` / 申请失败则把错误码交回。AP 不会进这个函数。
 
 ### 6.5 每个核：`arch_start_core(cpu_id)`
 
@@ -340,8 +341,8 @@ error_t arch_start_core(cpu_id_t cpu_id);
 | 接口 | 说明 |
 |------|------|
 | `prepare_arch` | 给已拷贝的 DTB 一张 2 MiB 高半映射，填 `boot_dtb_header_base_addr` 并推进 `map_end`；再校验 FDT 头。不建 `device_root`、不读 `bootargs`。成功返回 0；头校验失败返回 `-E_RENDEZVOS`，`cmain` 会 panic。 |
-| `arch_cpu_info` | 参数不用。填 `cpu_info` 的 MT/U，`BSP_ID = 0`（固定）。总是成功。 |
-| `arch_start_platform` | 全机一次，须在虚拟内存之后。建设备树，可选命令行，PSCI，GIC 分发器，`irq_space_gic_spi_register`注册space。缺 cmdline 不失败；vector 申请失败则交回错误码。AP 不得调用。 |
+| `arch_cpu_info` | 参数不用。填 `cpu_info` 的 MT/U， `cpu_hw_map[BSP_ID]` 建立映射（`BSP_ID` 恒 0）。总是成功。 |
+| `arch_start_platform` | 全机一次，须在虚拟内存之后。建设备树，可选命令行，PSCI，**枚举 CPU**，GIC 分发器，`arch_irq_spaces_register`。缺 cmdline 不失败；vector 申请失败则交回错误码。AP 不得调用。 |
 | `arch_start_core` | 每核一次，补中断、本核 GIC 接口和系统调用入口，顺序见 §6.5。总是返回 0。不建线程或 port。 |
 
 ### 7.4 本篇有源码、但不算本篇公开 API 的符号
@@ -358,7 +359,7 @@ error_t arch_start_core(cpu_id_t cpu_id);
 
 ## 8. 多架构
 
-这些是 aarch64 自己的启动细节。和 x86_64 相比，差别主要在引导协议（Image 加 DTB，而不是 Multiboot 加 BIOS 区里的 RSDP）、`BSP_ID` 写死 0 而不是来自 APIC ID、以及 AP 走 PSCI `cpu_on` 而不是低地址 16 位跳板。相同的是交给 `cmain` 的四个函数名字和参数。riscv64 仅占位，不在本篇。
+这些是 aarch64 自己的启动细节。和 x86_64 相比，差别主要在引导协议（Image 加 DTB，而不是 Multiboot 加 BIOS 区里的 RSDP）、以及 AP 走 PSCI `cpu_on` ；两架构 `BSP_ID` 均为 0，硬件号进 `cpu_hw_map`。相同的是交给 `cmain` 的四个函数名字和参数。riscv64 仅占位，不在本篇。
 
 ---
 
@@ -382,6 +383,8 @@ make ARCH=aarch64 config && make run
 
 ## 11. 变更记录
 
+- 2026-11-29：§4.5/§6.4/§7——补 `set_cpu_hw_id`；删「BSP DT `reg` 须为 0」旧约定。
+- 2026-11-24：`arch_start_platform` 含 `arch_enumerate_cpus`；`smp.c` 仅唤醒；`BSP_ID` 与 x86 同为 0（§1/§5/§6/§7/§8）。
 - 2026-11-21：随机数改 per-CPU——§7.1 `random_init` 改 `random_cpu_init`，BSP 在 `arch_start_core` 之后、AP 同样每核一次（对齐 `main.c` / `smp.c`）；机制见 `42` §4.4。
 - 2026-11-21：§4.6 新增「RNDR」小节（FEAT_RNG、`ID_AA64ISAR0_EL1[63:60]` 探测字段、`RNDR_EL1` NZCV 成败语义、RNDRRS 备而不用；策略与混合器归 `42` §4.4）；§7.1 编排顺序补 `random_init`（与 `main.c` 一致）；「熵」措辞改「随机数」。
 - 2026-11-19：底子重评批次——纠正 §4.6「协议要求 DTB ≤ 2 MiB」：协议无此上限，2 MiB 为本仓库 early 拷贝/映射约束（对齐 `36-DTB与设备树-aarch64.md`）；`cpu_number` 笔误改为 `cpu_id`；篇首引用补号。

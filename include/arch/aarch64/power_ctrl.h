@@ -5,10 +5,12 @@
 /**
  * @brief Platform power-off entry: using psci_func.system_off().
  *
- * This function should be used after psci_init.
+ * No-op if @c psci_init failed or psci_func.system_off unbound.
  */
 static inline void arch_shutdown(void)
 {
+        if (!psci_func.enable || !psci_func.system_off)
+                return;
         psci_func.system_off();
 }
 

@@ -7,7 +7,8 @@
 enum IRQ_type arch_irq_type = NO_IRQ;
 static inline bool xapic_check_base_addr(void)
 {
-        if (madt_table->Local_int_ctrl_address != xAPIC_MMIO_BASE) {
+        if (madt_table
+            && madt_table->Local_int_ctrl_address != xAPIC_MMIO_BASE) {
                 print("[ERROR] using xAPIC but address is not match that in acpi table\n");
                 return false;
         }
