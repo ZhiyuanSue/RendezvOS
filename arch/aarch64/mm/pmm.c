@@ -78,11 +78,17 @@ void arch_init_pmm(struct setup_info *arch_setup_info,
              off < SWAP_ENDIANNESS_32(dtb_header_ptr->off_dt_struct);
              off += sizeof(struct fdt_reserve_entry)) {
                 entry = (struct fdt_reserve_entry *)((u64)dtb_header_ptr + off);
-                if (entry->size) {
-                        print("reserve_entry: address 0x%lx size: 0x%lx\n",
-                              entry->address,
-                              entry->size);
-                }
+                paddr rsv_addr = (paddr)SWAP_ENDIANNESS_64(entry->address);
+                paddr rsv_size = SWAP_ENDIANNESS_64(entry->size);
+                if (!rsv_addr && !rsv_size)
+                        break;
+                if (!rsv_size)
+                        continue;
+                u64 rsv_end = rsv_addr + (paddr)rsv_size;
+                print("reserve_entry: address 0x%lx size: 0x%lx\n",
+                      rsv_addr,
+                      rsv_size);
+                m_regions.memory_regions_reserve_region(rsv_addr, rsv_end);
         }
         *next_region_phy_start =
                 KERNEL_VIRT_TO_PHY(arch_setup_info->map_end_virt_addr);

@@ -355,9 +355,9 @@ v0.1/full/
 
 ### [x] [x] 06-SMP与同步/28-SMP启动与处理器拓扑.md
 
-职责：`start_smp` / `start_secondary_cpu`、NR_CPU、两套 cpu_id、INIT-SIPI 与 PSCI `cpu_on`、拓扑头文件现状
+职责：`start_smp` / `start_secondary_cpu`、NR_CPU、稠密 logical id + `cpu_hw_map`、INIT-SIPI 与 PSCI `cpu_on`、拓扑占位
 
-源码：`kernel/smp/smp.c` · `include/rendezvos/smp/smp.h` · `include/rendezvos/smp/cpu_id.h` · `include/rendezvos/smp/cpu_topology.h` · `arch/x86_64/boot/smp.c` · `arch/aarch64/boot/smp.c` · `include/arch/x86_64/smp.h` · `include/arch/aarch64/smp.h`
+源码：`kernel/smp/smp.c` · `include/rendezvos/smp/smp.h` · `include/rendezvos/smp/cpu_id.h` · `include/rendezvos/smp/cpu_topology.h` · `arch/x86_64/boot/smp.c` · `arch/x86_64/acpi/arch_madt.c` · `arch/aarch64/boot/smp.c` · `arch/aarch64/boot/start_arch.c` · `include/arch/x86_64/smp.h` · `include/arch/aarch64/smp.h`
 
 ---
 

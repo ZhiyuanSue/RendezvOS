@@ -13,6 +13,9 @@
 /* Private GICv2 MMIO; public surface is @c struct gic_chip gic. */
 static struct gic_distributor *gicd_v2;
 static struct gic_cpu_interface *gicc_v2;
+/* SPI count from GICD_TYPER; set in init_distributor before irq_space register.
+ * and default is max(1019-32)*/
+static u32 gic_v2_hw_nr_spi = GIC_NR_SPI_DEFAULT;
 
 static void map_gic_range(u64 phy_base, u64 len)
 {
@@ -105,7 +108,7 @@ static void gicd_v2_send_sgi(u32 irq_num, u32 target_mode, u32 target_list_bit)
 static void gicc_v2_eoi(union irq_source source)
 {
         /*
-            here we should set the EOI mode and then just use GICC_EOIR reg
+            here we should clear the EOI mode and then just use GICC_EOIR reg
             without the GICC_DIR reg
         */
         gicc_v2->GICC_EOIR = (u32)source.irq_source_value;
@@ -178,7 +181,7 @@ static void gicd_v2_pending_clr(u32 irq_num)
 
 static u32 gic_v2_nr_spi(void)
 {
-        return GIC_NR_SPI;
+        return gic_v2_hw_nr_spi;
 }
 
 static void gic_v2_init_distributor(void)
@@ -188,13 +191,19 @@ static void gic_v2_init_distributor(void)
         u32 nr_it_lines =
                 (gicd_typer_value & GIC_V2_GICD_TYPER_IT_LINE_MASK) + 1;
         u32 irq_num = nr_it_lines << 5;
-        if (irq_num > GIC_SPI_END)
-                irq_num = GIC_SPI_END;
+        if (irq_num > (u32)GIC_SPI_END + 1u)
+                irq_num = (u32)GIC_SPI_END + 1u;
+        gic_v2_hw_nr_spi = (irq_num > (u32)GIC_SPI_START) ?
+                                   (irq_num - (u32)GIC_SPI_START) :
+                                   0;
         u32 cpu_num = (gicd_typer_value & GIC_V2_GICD_TYPER_CPU_NUM_MASK)
                       >> GIC_V2_GICD_TYPER_CPU_NUM_SHIFT;
 
         gicd_v2->GICD_CTLR = 0;
-        print("[ GIC ] irq num %u cpu num %u\n", irq_num, cpu_num);
+        print("[ GIC ] irq num %u nr_spi %u cpu num %u\n",
+              irq_num,
+              gic_v2_hw_nr_spi,
+              cpu_num);
 
         for (u32 irq = GIC_SPI_START; irq < irq_num; irq++) {
                 gicd_v2_set_type(irq,

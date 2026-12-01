@@ -191,8 +191,8 @@ Boot 汇编（`boot.S`）**不**提前装 IDT / VBAR。可捕窗口从 `arch_sta
 
 **实测调用序（`start_arch.c`，供对照上表）：**
 
-- x86：IOAPIC space 注册在更早的 **`arch_start_platform`**（`ioapic_init` → `irq_space_ioapic_register`），不在每核路径。每核 `arch_start_core`：`set_gdt` → `wrmsr(MSR_KERNEL_GS_BASE)` → `prepare_per_cpu_tss` → **`init_interrupt`**（装 IDT + `lidt`，不开中断）→ `init_irq`（PIC / xAPIC / x2APIC 三选一）→ `smp_ipi_init` → `arch_smp_flush_tlb_init` → `init_syscall` → **`arch_irq_local_enable`** → 时间 / cache / FP / SIMD。
-- aarch64：GIC distributor 在更早的平台阶段 `arch_start_platform`（`gic_probe` → `init_distributor` → `irq_space_gic_spi_register`）就已 bring-up；每核 `arch_start_core` 则是 **`init_interrupt`（内已 `set_vbar_el1` + 开 IRQ）** → `gic.init_cpu_interface()` → `smp_ipi_init` → `rendezvos_time_init` → `init_syscall`。
+- x86：IOAPIC space 注册在更早的 **`arch_start_platform`**（`ioapic_init` → `arch_irq_spaces_register`），不在每核路径。每核 `arch_start_core`：`set_gdt` → `wrmsr(MSR_KERNEL_GS_BASE)` → `prepare_per_cpu_tss` → **`init_interrupt`**（装 IDT + `lidt`，不开中断）→ `init_irq`（PIC / xAPIC / x2APIC 三选一）→ `smp_ipi_init` → `arch_smp_flush_tlb_init` → `init_syscall` → **`arch_irq_local_enable`** → 时间 / cache / FP / SIMD。
+- aarch64：GIC distributor 在更早的平台阶段 `arch_start_platform`（`gic_probe` → `init_distributor` → `arch_irq_spaces_register`）就已 bring-up；每核 `arch_start_core` 则是 **`init_interrupt`（内已 `set_vbar_el1` + 开 IRQ）** → `gic.init_cpu_interface()` → `smp_ipi_init` → `rendezvos_time_init` → `init_syscall`。
 
 aarch64 这段窗口里 IRQ 已开、但 gicc 还没初始化——实践中此时还没有任何设备线被 `irq_enable` 使能，不会真有误触发；但**任何在此窗口注册 handler 的想法都不成立**（fixed 注册要到 initcall）。
 
@@ -562,15 +562,10 @@ bool arch_int_from_kernel(struct trap_frame *tf);
 
 ## 11. 变更记录
 
-<<<<<<< HEAD
-- 2026-11-20：§1 补「入口分派总图」——异常/IRQ/`SVC` 经 `trap_handler` vs x86 `syscall` LSTAR 旁路；并标出与 `24-系统调用入口.md`/`25-IRQ向量分配与处理.md` 的接缝（local 表 / `irq_global_find` / EOI / schedule）。
-- 2026-11-19：底子首评跟进——§6.1 纠正：`init_irq` 不做 IOAPIC space 注册（那是 `arch_start_platform` → `ioapic_init`）；`init_irq` 只做 PIC/xAPIC/x2APIC 三选一。同日首评：篇首引用缩号；线程篇/`33-时间与定时器子系统.md` 补号；§7 opener。
-=======
 - 2026-11-20：`fixed_trap_handler_t` 改为收 `struct trap_info *`（wrapper populate 后透传；帧经 `info->tf`）；新增可移植 `struct trap_info`；compat / aarch64 syscall helper 去掉二次 populate。§3 / §7.1–§7.3 / §10 同步。
 - 2026-11-20：§3 / 新增 §3.1——缺页策略归兼容层；用户线程 runnable 前必须注册真实 `PAGE_FAULT` handler；区分「无 irq_handler → panic」与「仅 wrapper、class 空 → 静默」；内核勿裸碰用户指针（交叉 `07` / INVARIANTS）。§7.1 / §10 同步。
 - 2026-11-20：§1 补「入口分派总图」——异常/IRQ/`SVC` 经 `trap_handler` vs x86 `syscall` LSTAR 旁路；并标出与 `24`/`25` 的接缝（local 表 / `irq_global_find` / EOI / schedule）。
 - 2026-11-19：底子首评跟进——§6.1 纠正：`init_irq` 不做 IOAPIC space 注册（那是 `arch_start_platform` → `ioapic_init`）；`init_irq` 只做 PIC/xAPIC/x2APIC 三选一。同日首评：篇首引用缩号；线程篇/`33` 补号；§7 opener。
->>>>>>> update_docs
 - 2026-11-15：可读性通读。§1 删编者批注「必须讲清这条链」，改为结构导引；「任务篇 §6.6」改既定昵称「线程篇」；§6.4 SError「两层」正文与脚注 ¹ 重复，正文压为回链脚注；FIQ 句补全因果链（空解码 → 查无 handler → unknown + panic，`unexpected_trap` 裸 `bl` 不建 frame）；「⚠ 行提示」改「关于上表的 ⚠ 行」并对齐表头「含义」列名；§7 首句与 §7.1 表格残留「，……之后再」顺手修正。
 - 2026-11-14：对照代码复查。§6.4 EC 表按 `aarch64_ec_to_trap_class` 全量重写——补 `0x02`–`0x06`/`0x08`/`0x0d`/`0x11`/`0x22`/`0x26`/`0x2c`/`0x30`–`0x35`/`0x3c`，明确「未列出 EC → default `UNKNOWN`」；修正三处与代码不符：「HVC/SMC→`SYSCALL`」与「`0b001110`+ SVE/PAC→`ILLEGAL_INSTR`」（实际都走 default `UNKNOWN`）、`0x26` 仅 `ALIGNMENT`（无 `STACK_FAULT`）；补代码注释自带的「`0x09`–`0x0c` 是 DFSC/IFSC，非 EC」与个别注释存疑（⚠）标注，行为以代码为准。§7.1 删除不存在的 `irq_global_vector_alloc`（`local_irq_vector[]` 为静态数组，无预分配）。§6.1 补两 arch 实测调用序；§6.2 补硬件压 error_code 的真实向量集与「`.data.trap.trap_vec_table` 就是 IDT 本体」；§6.3 补 syscall 入口 `sti` / gs scratch 切栈；§6.4 补 aarch64 39×8 现场块槽位布局。§7.3/§10 补「fixed wrapper 静默吞 trap」。变更记录恢复新→旧排序。
 - 2026-11-13：对齐 irq_space——去掉 `global_irq_vector` 表述；EOI 可接 `space->eoi`。

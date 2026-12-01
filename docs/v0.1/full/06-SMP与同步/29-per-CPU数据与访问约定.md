@@ -271,12 +271,13 @@ void clean_per_cpu_region(paddr per_cpu_phy_addr);
 - AP 零页 vs CPU0 初值：初值只服务 CPU0，且初值里不要嵌 per-CPU 槽相关的指针（`gdt_desc.base_addr` 写死 CPU0 `gdt` 虚址的教训，§1）。
 - 槽位总量固定死：`RENDEZVOS_MAX_CPU_NUMBER × per_cpu_size`，链接期定段、boot 期预留，无 Linux 式动态 percpu allocator，运行时不能新增槽位。
 - **内核映像与 percpu 额外区必须落在同一个 1G 内**：`phy_mm_init` 用 `ROUND_DOWN(…, GIGAN_PAGE_SIZE)` 硬检查，不等即终止启动（与启动期直映射按 1G 粒度建立有关，也顺带约束了 per-CPU 区总大小）。
-- x86_64 的 `cpu_id` 是 APIC id，可非零、可稀疏（`BSP_ID` 取引导核 APIC id，SMP 篇（`28-SMP启动与处理器拓扑.md`）；`__per_cpu_offset[]` 按该 id 下标，越界防护见 `RENDEZVOS_MAX_CPU_NUMBER` 检查。aarch64 的 `BSP_ID` 恒为 0。
-- 稀疏拓扑下勿用 `NR_CPU` 当合法下标上界遍历全表。
+- 两架构 `cpu_id` 均为稠密 logical（从`BSP_ID=0`开始遍历）；硬件 dest 在 `cpu_hw_map`（SMP 篇 `28`）。`__per_cpu_offset[]` 按下标 `[0, RENDEZVOS_MAX_CPU_NUMBER)`；遍历在线核用 `0 .. NR_CPU-1`（唤醒失败槽可能仍为 `cpu_disable`）。
 
 ---
 
 ## 11. 变更记录
+
+- 2026-11-24：§10 对齐稠密 logical id（不再写「x86 APIC 当下标」）；回链 `28` / E16 关闭。
 
 - 2026-11-19：底子首评批次——§7 opener；§9「测例」→「测试用例」。事实沿用 11-14/15。
 - 2026-11-15：Maintainer 复审前可读性通读。跨篇引用统一既定昵称：两处「任务篇」→「线程篇」（与 README、`23-Trap抽象与分类.md` 等篇既定称呼一致）、两处「拓扑篇」→「SMP 篇（`28-SMP启动与处理器拓扑.md`）」（沿 `16-CPU亲和性-创建时绑核.md` 篇先例）；§8 前双空行归一。`cpu_number` 写入点（两架构 `arch_start_core` 首句 `per_cpu(cpu_number, cpu_id) = cpu_id`）与 `set_gdt` / `wrmsr(MSR_KERNEL_GS_BASE, 0)` / `prepare_per_cpu_tss` 序列对照 `arch/{x86_64,aarch64}/boot/start_arch.c` 复核；事实层沿用 11-14 核验，未再改动。

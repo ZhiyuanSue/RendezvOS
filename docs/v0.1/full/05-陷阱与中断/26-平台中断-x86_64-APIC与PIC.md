@@ -174,7 +174,7 @@ CPU 只有一根 INTR；8259 用中断向量号告诉 CPU「查 IDT 哪一项」
 
 Local APIC 是**每核一份**的控制器：管本核的 timer / LINT / IPI 接收，也管「向量已经到了本核之后」的排队与 EOI。板级外设线由 I/O APIC 编路由（RTE/mask 见 §9.6）；下面仍主要讲 **CPU 脚边这一块**。
 
-手册入口：SDM Vol.3 第 10 章。寄存器占一个 4 KiB 窗口，复位物理基址 **`0xFEE00000`**。xAPIC 必须映成 **strong uncacheable（UC）**（SDM 11.3）；访问 32 位以上的寄存器要对齐（手册要求 128-bit align）。可选把窗口迁到别处（10.4.5），本仓库**不迁**，且要求 MADT 里的地址与 `0xFEE00000` **完全一致**。
+手册入口：SDM Vol.3 第 10 章。寄存器占一个 4 KiB 窗口，复位物理基址 **`0xFEE00000`**。xAPIC 必须映成 **strong uncacheable（UC）**（SDM 11.3）；访问 32 位以上的寄存器要对齐（手册要求 128-bit align）。可选把窗口迁到别处（10.4.5），本仓库**不迁**：有 MADT 时要求表内地址与 `0xFEE00000` **完全一致**；无 MADT 则直接按默认基址 map。
 
 常用 MMIO 偏移（相对基址；x2APIC 用「索引 = 偏移/0x10」进 MSR `0x800+index`）：
 
@@ -441,7 +441,7 @@ IPI / AP 启动（INIT-SIPI）都走 ICR：
 | `PIC/PIC.c` | 8259 init / mask / EOI |
 | `PIC/LocalAPIC.c` | MMIO / MSR、reset、SVR、LVT、ICR、EOI、校准 |
 | `PIC/PIT.c` | 8254 编程 / `PIT_mdelay` |
-| `PIC/IOAPIC.h` / `IOAPIC.c` | `@c gsi_id_t`（ACPI GSI；与 x86 `global_irq_id` 同号）；`ioapic_init`（MMIO ensure、Version、**mask 全脚**、注册 IOAPIC irq_space）；`ioapic_configure_rte` / `change_mask` / `ioapic_eoi`（定点写 `+0x40`）；ISO 未做 |
+| `PIC/IOAPIC.h` / `IOAPIC.c` | `@c gsi_id_t`（ACPI GSI；与 x86 `global_irq_id` 同号）；`ioapic_init`（MMIO ensure、Version、**mask 全脚**）；`ioapic_configure_rte` / `change_mask` / `ioapic_eoi`（定点写 `+0x40`）；ISO 未做 |
 | `arch/.../trap/irq_space_ioapic.c` | IOAPIC `irq_space`：dense `priv[]`（下标≡GSI）；entry 缓存 `ioapic *` 供 EOI；enable/disable 由下标反推 GSI |
 | `arch/.../trap/trap.c` | `arch_local_eoi`：PIC→`PIC_EOI`；APIC→`APIC_EOI`；源侧 EOI 由 `trap_handler` 调 `space->eoi` |
 | `arch/.../time/time.c` | 校准 + 调 LVT；`software_enable_APIC` |
@@ -469,10 +469,10 @@ rendezvos_time_init()
 | 条件 | 动作 |
 |------|------|
 | CPUID APIC + x2APIC | `x2APIC_IRQ`：先 `disable_PIC`，再 `enable_x2APIC`，然后 `reset_APIC` |
-| 仅 APIC | **先** 置 `arch_irq_type=xAPIC_IRQ` 并 `disable_PIC`；MADT 基址须 **`== 0xFEE00000`**，再 map LAPIC、enable、LDR，最后 `reset_APIC` |
+| 仅 APIC | **先** 置 `arch_irq_type=xAPIC_IRQ` 并 `disable_PIC`；有 MADT 则基址须 **`== 0xFEE00000`**（无表跳过核对），再 map LAPIC、enable、LDR，最后 `reset_APIC` |
 | 无 APIC | `PIC_IRQ`：`init_PIC()` |
 
-MADT 地址若非 FEE00000，或 `map_LAPIC` 失败：xAPIC 路径 **直接 return**——此时 **`arch_irq_type` 已是 `xAPIC_IRQ`、PIC 已 mask，无 PIC 回退**（半初始化缺口；Doxygen 已写）。**不**跟 override 重映射。
+有 MADT 且地址非 FEE00000，或 `map_LAPIC` 失败：xAPIC 路径 **直接 return**——此时 **`arch_irq_type` 已是 `xAPIC_IRQ`、PIC 已 mask，无 PIC 回退**（半初始化缺口；Doxygen 已写）。**不**跟 override 重映射。
 
 ### 8.3 一条 timer 中断的端到端
 
@@ -516,7 +516,7 @@ void init_irq(void);
 
 | 接口 | 说明 |
 |------|------|
-| `init_irq` | 一次选型 + 使能/reset。**不**调 `software_enable_APIC`。xAPIC：先置 type + `disable_PIC`；MADT 基址 ≠ `0xFEE00000` 或 map 失败则 return——**无 PIC 回退**。 |
+| `init_irq` | 一次选型 + 使能/reset。**不**调 `software_enable_APIC`。xAPIC：先置 type + `disable_PIC`；有 MADT 且基址 ≠ `0xFEE00000`、或 map 失败则 return——**无 PIC 回退**。 |
 | `arch_irq_type` | 之后只读；驱动 `APIC_RD/WR_REG` 与 EOI 分支。半失败路径也可能已是 `xAPIC_IRQ`。 |
 
 ### 9.3 8259 PIC
@@ -569,7 +569,7 @@ u64 PIT_get_hz(void);             /* PIT_TICK_RATE = 1193181 */
 
 ### 9.6 IOAPIC（硬件参考 + 启动发现）
 
-**实现状态：** MADT Type=1 发现、`ioapic_init`（MMIO ensure → Version/`nr_pins` → **mask 全 RTE** → `irq_space_ioapic_register`：dense 表 + 每槽缓存 `ioapic *`）已接；运行时走 trap `irq_enable`/`irq_disable` / `space->eoi`（PIC 层仍导出 `configure_rte`/`change_mask` 给 space 后端）。**无 IOAPIC 也合法**。**仍未做：** ISO、MSI、具体设备接线、SVR 关 EOI 广播。下文含 82093AA 硬件背景；启动步骤见 §9.6.8。
+**实现状态：** MADT Type=1 发现、`ioapic_init`（MMIO ensure → Version/`nr_pins` → **mask 全 RTE**）已接；`arch_irq_spaces_register`（space注册）→ `irq_space_ioapic_register`（dense 表 + 每槽缓存 `ioapic *`）；运行时走 trap `irq_enable`/`irq_disable` / `space->eoi`（PIC 层仍导出 `configure_rte`/`change_mask` 给 space 后端）。**无 IOAPIC 也合法**。**仍未做：** ISO、MSI、具体设备接线、SVR 关 EOI 广播。下文含 82093AA 硬件背景；启动步骤见 §9.6.8。
 
 #### 9.6.1 为什么需要 IOAPIC
 
@@ -715,7 +715,7 @@ Linux 在 `arch/x86/kernel/apic/io_apic.c` 用 `ioapics[]` 记每颗实例的引
    - 对每颗实例 `ensure_kernel_identity_range` 映射 MMIO；
    - 读 Version → `nr_pins` / `version`；**若 `version < 0x20` 则失败返回**（无 EOI 寄存器，本仓库不支持）；此错误会经 `arch_start_platform` 原样上抛——**不回落 PIC**，启动直接失败；
    - 若 MADT 里根本没有 Type=1：`ioapic_init` 视为成功、静默返回（只靠 LAPIC timer / IPI 的无 IOAPIC 形态是合法配置）；
-   - **mask 全部 RTE**；`irq_space_ioapic_register`（dense 表 + 每槽 `ioapic *`）。
+   - **mask 全部 RTE**；随后平台调用 `arch_irq_spaces_register` → `irq_space_ioapic_register`（dense 表 + 每槽 `ioapic *`）。
 3. 设备开线：`irq_global_alloc` → `register_irq_handler(..., IRQ_NEED_EOI)` → `irq_enable(local, cpu, trigger, polarity)`。
 4. EOI：`arch_local_eoi` → `APIC_EOI`；`trap_handler` 再经 `space->eoi` 对已缓存的 chip 写 `ioapic_eoi`（`+0x40`）。
 
@@ -741,7 +741,6 @@ Linux 在 `arch/x86/kernel/apic/io_apic.c` 用 `ioapics[]` 记每颗实例的引
 - **要求 Version ≥ `0x20`**（有定向 EOI）；`0x11` 等旧片 `ioapic_init` 直接失败。电平/边沿 IRR quirk 仅文档记录，无 `ack_ioapic_quirk_irq`（§9.6.4.1）。
 - **xAPIC MADT/map 失败半初始化**：`arch_irq_type` 已 xAPIC、PIC 已 disable，无回退。
 - **x2APIC ICR** 定向目的地可疑（`dest_field` 仅 u8，写入 [63:56]；[55:32] 恒 0）。
-- **`disable_APIC` 清 bit 用了 `&` 组合**（逻辑可疑）。
 - Spurious 无 handler。
 - 从片 `enable_PIC_IRQ` 不补 unmask 主 IRQ2（init 时主 IMR=`0xFB` 已放开 cascade）。
 - ISR / IRR 调试 API 可能对 RO 寄存器无效；`lapic_set_vec` / `lapic_clear_vec` 仅允许 0–127 位（读侧 `lapic_get_vec` 可到 0–255，两侧不对称）。

@@ -195,7 +195,6 @@ cd core && make ARCH=x86_64 config && make all && make run
 ## 10. 限制与后续
 
 - 无运行期迁移（evolution E3）。
-- x86 APIC id 稀疏时，`cpu_id_is_online` 的 `cpu < NR_CPU` 稠密假设会误判——见 SMP 篇 §7.4 / §10，演进 **E16**。
 - ELF harness 不能跨核创建。
 - `thread_owner_cpu` 摘环后失效。
 - Linux affinity 只能映射到创建时选核。
@@ -203,6 +202,8 @@ cd core && make ARCH=x86_64 config && make all && make run
 ---
 
 ## 11. 变更记录
+
+- 2026-11-24：删 §10「稀疏 APIC / E16」条目（E16 已关，见 SMP 篇）。
 
 - 2026-11-20：结构债清理——§7.2 与 §4.2 / §4.3 准入清单重复：完整条件表保留在 §4，§7.2 的 `cpu_id_is_online` / `add_thread_to_cpu` 行及 `add_thread_to_manager` 对照句改交叉引用。技术内容未动。
 - 2026-11-19：底子重评批次——篇首径指 `28-SMP启动与处理器拓扑.md`/`26-平台中断-x86_64-APIC与PIC.md`/`27-平台中断-aarch64-GIC.md`；§7 opener；SMP 篇补号。

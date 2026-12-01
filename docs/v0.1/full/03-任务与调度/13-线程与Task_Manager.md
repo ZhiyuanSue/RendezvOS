@@ -233,7 +233,7 @@ struct task_manager {
 
 - `DEFINE_PER_CPU(Task_Manager*, core_tm)` — **始终** `percpu(core_tm)` / `per_cpu(core_tm, cpu)`；头文件 `extern Task_Manager* core_tm` 是模板声明，不是全局单例。
 - `choose_schedule` 只装 RR，并顺带 `is_print_sche_info = false`。
-- `new_task_manager`：alloc 之后立刻 `choose_schedule`（alloc 失败没有判空——已知缺口）。
+- `new_task_manager`：alloc 失败返回 NULL；成功则 `choose_schedule`。
 
 ### 4.4 tid
 
@@ -571,7 +571,7 @@ Task_Manager *init_proc(void);
 | `schedule` | 先排空跨核 kalloc free，再 `ebr_try_reclaim`；持 `sched_lock` 选出 next；仅切入 USER 时换用户页表根；解锁后 `switch_to`。`tm==NULL` 直接返回。切入内核线程时**不会**强制切回 `root_vspace`。 |
 | `round_robin_schedule` | 从 `current` 起沿环找下一个 `thread_status_ready`；环上全无 ready 则死循环（靠 idle 兜底）。`tm` 或 current 为 NULL 时返回 NULL。 |
 | `choose_schedule` | 挂上 RR，并关掉 `is_print_sche_info`。v0.1 **只走**这条路径。 |
-| `new_task_manager` | 分配后挂 RR、初始化 CAS 锁与空环，并把 `owner_cpu` 设为本核。**不**检查 alloc 是否为 NULL（已知缺口）。 |
+| `new_task_manager` | 分配后挂 RR、初始化 CAS 锁与空环，并把 `owner_cpu` 设为本核；alloc 失败返回 NULL。 |
 | `del_task_manager_structure` | 只 `m_free` 结构体本身；调用方须先拆解环上的线程等资源。 |
 | `init_proc` | 见 §7.1 / §6.5；失败返回 NULL，并做部分回滚。 |
 
@@ -689,7 +689,6 @@ cd core && make ARCH=x86_64 config && make all && make run
 - 无运行期迁移；阻塞线程仍属 owner CPU。
 - RR 无时间片：长占 CPU 的内核线程饿死同核 ready 线程。
 - 环上无 ready 则 RR 死循环（靠 idle）。
-- `new_task_manager` 缺 alloc NULL 检查。
 - 远期：迁移 / 可插拔调度见 evolution E3、E4。
 - （已关闭）线程切换不保存浮点/向量——现已 eager 保存 SSE/AVX（x86）与 FPSIMD（aarch64）；AVX-512/SVE 仍不支持。
 

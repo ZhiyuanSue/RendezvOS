@@ -14,7 +14,7 @@
  * stay in the driver that @c gic_probe binds from DT compatible.
  *
  * Only GICv2 binds successfully today; @c arm,gic-v3 matches then fails
- * (@c -E_RENDEZVOS) — no silent fallback to v2.
+ * (@c -E_RENDEZVOS) and @c gic_probe continues to the next compatible.
  */
 
 #define GIC_SGI_START 0
@@ -23,7 +23,7 @@
 #define GIC_PPI_END   31
 #define GIC_SPI_START 32
 #define GIC_SPI_END   1019
-#define GIC_NR_SPI \
+#define GIC_NR_SPI_DEFAULT \
         ((u32)GIC_SPI_END - (u32)GIC_SPI_START + 1u)
 /* IAR special / spurious (not SPI); claimed by irq_space_gic_extra. */
 #define GIC_EXTRA_INTID_START 1020
@@ -31,7 +31,7 @@
 #define GIC_EXTRA_NR_INTID \
         ((u32)GIC_EXTRA_INTID_END - (u32)GIC_EXTRA_INTID_START + 1u)
 #define GIC_SPURIOUS_INTID GIC_EXTRA_INTID_END
-#define GIC_EXTRA_GID_BASE GIC_NR_SPI
+#define GIC_EXTRA_GID_BASE GIC_NR_SPI_DEFAULT
 
 /*
  * GIC Device Tree interrupt specifier (#interrupt-cells = 3):
@@ -122,8 +122,8 @@ extern struct gic_chip gic;
 /**
  * Walk DT compatible strings, bind the first supported GIC driver into @c gic.
  *
- * @return @c REND_SUCCESS, @c -E_REND_NOFOUND if no node, @c -E_RENDEZVOS if
- *         matched but unsupported (e.g. GICv3) or bind failed.
+ * @return @c REND_SUCCESS, @c -E_REND_NOFOUND if no supported bind succeeds.
+ *         A failed bind clears @c gic and tries the next table entry.
  */
 error_t gic_probe(void);
 

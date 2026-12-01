@@ -13,9 +13,10 @@ struct gic_dt_driver {
 };
 
 /*
- * First DT hit wins. List GICv2 before gic-v3 so odd firmware that exposes
- * both still prefers a working driver. bind() maps MMIO and fills @c gic
- * (including version); HW bring-up is gic.init_* later. gic-v3 bind fails.
+ * First successful bind wins. List GICv2 before gic-v3 so odd firmware that
+ * exposes both still prefers a working driver; a failed bind continues to the
+ * next table entry. bind() maps MMIO and fills @c gic; HW bring-up is
+ * gic.init_* later.
  */
 static const struct gic_dt_driver gic_dt_drivers[] = {
         {"arm,cortex-a15-gic", gic_v2_bind},
@@ -44,7 +45,7 @@ error_t gic_probe(void)
                               drv->compatible,
                               (int)e);
                         memset(&gic, 0, sizeof(gic));
-                        return e;
+                        continue;
                 }
                 /* bind success ⇒ driver's static chip table installed. */
                 print("[ GIC ] bound version %d\n", (int)gic.version);
