@@ -267,7 +267,6 @@ static enum trap_class aarch64_ec_to_trap_class(u64 ec)
 
 /* Fixed trap handlers indexed by trap_class */
 static fixed_trap_handler_t fixed_trap_handlers[TRAP_CLASS_UNKNOWN];
-static u64 fixed_trap_attrs[TRAP_CLASS_UNKNOWN];
 
 /*
  * Wrapper to convert irq_handler call to fixed_trap_handler call.
@@ -417,9 +416,7 @@ void arch_register_fixed_trap(enum trap_class trap_class,
                 return;
         }
 
-        /* Save handler and attr */
         fixed_trap_handlers[trap_class] = handler;
-        fixed_trap_attrs[trap_class] = irq_attr;
 
         /* Reverse mapping: install on every CPU's local slot for that EC. */
         for (u64 ec = 0; ec < 0x40; ec++) {

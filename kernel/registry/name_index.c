@@ -455,6 +455,8 @@ void name_index_unregister(name_index_t* idx, void* value, u64 row_idx,
         if (idx->rows[row_idx].used != NAME_INDEX_ROW_USED
             || idx->rows[row_idx].storage.value != value)
                 return;
+        if (!name && idx->get_name)
+                name = idx->get_name(value);
         if (name)
                 name_index_ht_remove(idx, row_idx, name);
         if (idx->on_unregister)

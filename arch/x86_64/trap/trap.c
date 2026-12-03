@@ -132,7 +132,6 @@ static const enum trap_class x86_trap_class_map[TRAP_ARCH_USED] = {
 
 /* Fixed trap handlers indexed by trap_class */
 static fixed_trap_handler_t fixed_trap_handlers[TRAP_CLASS_UNKNOWN];
-static u64 fixed_trap_attrs[TRAP_CLASS_UNKNOWN];
 
 /*
  * Wrapper to convert irq_handler call to fixed_trap_handler call.
@@ -239,9 +238,7 @@ void arch_register_fixed_trap(enum trap_class trap_class,
                 return;
         }
 
-        /* Save handler and attr */
         fixed_trap_handlers[trap_class] = handler;
-        fixed_trap_attrs[trap_class] = irq_attr;
 
         /* Reverse mapping: install on every CPU's local slot for that id. */
         for (int trap_id = 0; trap_id < TRAP_ARCH_USED; trap_id++) {
