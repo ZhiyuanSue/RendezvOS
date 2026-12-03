@@ -14,6 +14,7 @@
 #include <rendezvos/mm/vmm.h>
 #include <rendezvos/smp/percpu.h>
 #include <rendezvos/time.h>
+#include <rendezvos/trap/trap.h>
 inline bool xAPIC_support(void)
 {
         return (cpu_info.feature_2 & X86_CPUID_FEATURE_EDX_APIC);
@@ -75,10 +76,21 @@ void reset_APIC(void)
         APIC_WR_REG(LVT_LINT_1, KERNEL_VIRT_OFFSET, APIC_LVT_MASKED);
         APIC_WR_REG(TPR, KERNEL_VIRT_OFFSET, 0);
 }
+static void lapic_spurious_irq(struct trap_frame *tf)
+{
+        (void)tf;
+}
+
 void software_enable_APIC(void)
 {
         u32 spurious_vec_reg_val;
         u32 spurious_vec_irq_num = ARCH_IRQ_ID_SPURIOUS;
+
+        register_irq_handler(ARCH_IRQ_ID_SPURIOUS,
+                             percpu(cpu_number),
+                             lapic_spurious_irq,
+                             IRQ_NO_ATTR);
+
         spurious_vec_reg_val = APIC_RD_REG(SVR, KERNEL_VIRT_OFFSET);
 
         spurious_vec_reg_val =
@@ -313,7 +325,7 @@ bool lapic_get_vec(int bit, enum lapic_vec_type t)
 }
 void lapic_set_vec(int bit, enum lapic_vec_type t)
 {
-        if (!(bit >= 0 && bit <= 127))
+        if (bit < 0 || bit > 255)
                 return;
         int index = bit / APIC_REG_SIZE;
         int offset = bit % APIC_REG_SIZE;
@@ -358,9 +370,9 @@ void lapic_set_vec(int bit, enum lapic_vec_type t)
                 }
         }
 }
-void lapci_clear_vec(int bit, enum lapic_vec_type t)
+void lapic_clear_vec(int bit, enum lapic_vec_type t)
 {
-        if (!(bit >= 0 && bit <= 127))
+        if (bit < 0 || bit > 255)
                 return;
         int index = bit / APIC_REG_SIZE;
         int offset = bit % APIC_REG_SIZE;

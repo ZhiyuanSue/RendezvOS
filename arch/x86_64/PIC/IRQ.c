@@ -26,12 +26,11 @@ void init_irq(void)
                 } else {
                         print("no x2APIC support and we use the Local xAPIC\n");
                         arch_irq_type = xAPIC_IRQ;
-                        disable_PIC();
-                        if (!xapic_check_base_addr())
-                                return;
-                        if (!map_LAPIC()) {
+                        if (!xapic_check_base_addr() || !map_LAPIC()) {
+                                arch_irq_type = NO_IRQ;
                                 return;
                         }
+                        disable_PIC();
                         enable_xAPIC();
                         reset_xAPIC_LDR();
                         reset_APIC();

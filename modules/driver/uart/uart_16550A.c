@@ -38,7 +38,7 @@ void uart_16550A_open(void)
         uart_write_reg(LCR, lcr | (1 << 7));
         uart_write_reg(DLM, 0x0);
         uart_write_reg(DLL, 0x01);
-        uart_write_reg(LCR, 0);
+        uart_write_reg(LCR, 0x03);
 }
 void uart_16550A_putc(u_int8_t ch)
 {

@@ -62,7 +62,7 @@ extern struct spin_lock_t *log_spin_lock_ptr;
                           map_color(forward_color, backword_color));
 
 #define COLOR_CLR()                                              \
-        SET_CONSOLE_COLOR(&X86_CHAR_CONSOLE, map_color(30, 30)); \
+        SET_CONSOLE_COLOR(&X86_CHAR_CONSOLE, map_color(30, 40)); \
         uart_set_color(0, 0);                                    \
         unlock_mcs(&log_spin_lock_ptr, &percpu(log_spin_lock));
 #else
@@ -72,7 +72,7 @@ extern struct spin_lock_t *log_spin_lock_ptr;
                           map_color(forward_color, backword_color));
 
 #define COLOR_CLR()                                              \
-        SET_CONSOLE_COLOR(&X86_CHAR_CONSOLE, map_color(30, 30)); \
+        SET_CONSOLE_COLOR(&X86_CHAR_CONSOLE, map_color(30, 40)); \
         uart_set_color(0, 0);
 #endif
 

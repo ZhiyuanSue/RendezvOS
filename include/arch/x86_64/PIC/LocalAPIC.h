@@ -174,7 +174,7 @@ enum lapic_vec_type {
 };
 bool lapic_get_vec(int bit, enum lapic_vec_type t);
 void lapic_set_vec(int bit, enum lapic_vec_type t);
-void lapci_clear_vec(int bit, enum lapic_vec_type t);
+void lapic_clear_vec(int bit, enum lapic_vec_type t);
 
 bool xAPIC_support(void);
 bool x2APIC_support(void);
@@ -213,8 +213,8 @@ tick_t APIC_timer_read(enum timer_type sys_timer_type);
 void APIC_timer_reset(enum timer_type sys_timer_type, tick_t next_event_gap);
 
 /**
- * @brief enable APIC : set SW_ENABLE and spurious id = ARCH_IRQ_ID_SPURIOUS
- * (0x27).
+ * @brief Soft-enable LAPIC : register empty local spurious ISR, then SVR
+ *        SW_ENABLE + spurious = @c ARCH_IRQ_ID_SPURIOUS (0x27).
  */
 void software_enable_APIC(void);
 
@@ -222,6 +222,7 @@ void software_enable_APIC(void);
  * @brief Ensure physical 0xFEE00000 is identity-mapped UNCACHED (xAPIC only).
  *
  * Uses @c ensure_kernel_identity_range; skips if already identity.
+ * Requires @c arch_irq_type == @c xAPIC_IRQ.
  *
  * @return true on success / already identity; false if not xAPIC or ensure
  * fails
