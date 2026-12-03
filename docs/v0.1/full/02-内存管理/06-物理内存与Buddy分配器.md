@@ -386,7 +386,7 @@ riscv / loongarch 的 `pmm.h` 为空桩，无实现。
 1. 用 `setup_info->boot_dtb_header_base_addr`（`prepare_arch` 映射出的 DTB 虚地址）作为 FDT 根。
 2. `raw_get_prop_from_dtb`（使用**MUL**方式递归）按 **`device_type == "memory"`** 查找（不是只认节点名 `/memory`），每命中一节点调 `get_mem_prop_and_insert_regions(fdt, node, parent, property_types)`。
 3. 回调内对 `index = 0,1,…` 循环调用 **`fdt_read_reg`**，成功则 `insert(addr, mem_len)`，直到该节点 `reg` 耗尽。**没有**像 x86 那样过滤「低 1 MiB」，板级可用区原样进表。
-4. 接着遍历 FDT 的 **mem_rsvmap**（固件声明的保留项），目前 **只打印**，不 `reserve`——因此这些区间仍可能被 buddy 分出去，是已知缺口。
+4. 接着遍历 FDT 的 **mem_rsvmap**（大端 `address`/`size`，遇全 0 终止）：对每条非空项调用 `memory_regions_reserve_region`，从已插入的可用区抠掉。
 5. `next_region_phy_start = PHY(map_end_virt_addr)`，把早期 boot 在镜像后挂上的 UART 窗口、DTB 拷贝等算进内核已经用的空间，避免 percpu 或 PMM 元数据压上去。
 
 上述各 ISA 路径都要求最终得到的 `m_regions.region_count > 0`，否则 `arch_init_pmm` 直接 `kernel_halt`。
@@ -443,7 +443,7 @@ void configure_pmm_zones_hook(paddr avail_lo, paddr avail_hi); /* weak */
 | 接口 | 说明 |
 |------|------|
 | `phy_mm_init` | BSP 物理内存总入口。成功 `REND_SUCCESS`；reserve/布局失败、或某个已启用 zone 没有 `pmm_init`，返回 `-E_RENDEZVOS`。不建线程、不建 Map_Handler。成功后各 zone 的 `pmm` 可分配。 |
-| `arch_init_pmm` | 填 `m_regions`，写出 percpu 起点位置（即`next_region_phy_start`）。**x86**：Multiboot mmap（仅 AVAILABLE 且越过 1 MiB）；设定 percpu 起点=`PHY(_end)`。**aarch64**：DTB `device_type=memory`，MUL 方式遍历 + 回调内 `fdt_read_reg`（用多少个 cells 参考父节点的'#address-cells'和'#size-cells'）；mem_rsvmap 只打印；内核之后可用位置=`PHY(map_end_virt_addr)`。区域为空或解析失败则 **`kernel_halt`**，不向 `phy_mm_init` 回错误码。 |
+| `arch_init_pmm` | 填 `m_regions`，写出 percpu 起点位置（即`next_region_phy_start`）。**x86**：Multiboot mmap（仅 AVAILABLE 且越过 1 MiB）；设定 percpu 起点=`PHY(_end)`。**aarch64**：DTB `device_type=memory`，MUL + `fdt_read_reg`；再按 mem_rsvmap `reserve`；内核之后可用位置=`PHY(map_end_virt_addr)`。区域为空或解析失败则 **`kernel_halt`**，不向 `phy_mm_init` 回错误码。 |
 | `configure_pmm_zones_hook` | 在已知可用窗、切 zone 之前调用；填 `mem_zones[0..nr_mem_zones)` 与各 zone 的 `pmm`（静态实例，**每个 zone 一份**）。弱默认：单 `ZONE_NORMAL` + `buddy_pmm`。区间非法、`pmm` 为空、或两个 zone 共用同一 `pmm` 指针：回退默认，不硬失败。 |
 
 最后，用于传递初始化的内存区域，主要经过全局 `m_regions` 上的方法指针：`memory_regions_reserve_region` / `memory_regions_reserve_region_with_length` 等，见 `struct memory_regions`。这些函数非本篇对外的功能接口，而是中间过程维护的数据结构和接口。
@@ -508,7 +508,6 @@ make ARCH=x86_64 config && make run
 ## 10. 限制与后续
 
 - 默认仍是单 `ZONE_NORMAL`。多 zone 的 manage 切片和「不得共用同一 `pmm`」已经落地；完整的 NUMA 策略、谁该用哪个 zone，以 evolution **E1** 为准。
-- aarch64 上固件保留区（mem_rsvmap）尚未从 buddy 中扣除。
 - aarch64 `reg` 经 `fdt_read_reg` 按父节点 cells 解码，但每字段仍最多折合两个 u32 cell 进 `u64`；更宽 binding / `ranges` 翻译未做（见 DTB 篇）。
 
 ---

@@ -42,7 +42,7 @@ x86 的 IPI 通过 Local APIC 的 **ICR（Interrupt Command Register）**发出�
 - **x2APIC（MSR）**：MSR 地址 = `0x800 + 寄存器索引`（`x2APIC_MSR_BASE` 宏），ICR → **`0x830`**，与 SDM 的 `IA32_X2APIC_ICR` 一致。目的号就在 64 位值的 `[63:56]`，一次 `wrmsr` 即发；代码注释明确 x2APIC 没有 ICR 高寄存器，**无需回读等 DS**。头文件还定义了 x2APIC 专属的 `SELF_IPI`（索引 `0x3F`，MSR `0x83F`），但本仓库发送路径不用它（给自己发也走 ICR）。
 - **Delivery Mode**：本仓库只用 **Fixed（000b）**——按 vector 投递到目标 CPU 的 IDT。其他模式（SMI/NMI/INIT/SIPI/LowestPri/ExtINT）不用在 soft IPI 路径。INIT/SIPI 仅在 AP 启动拉核时用，delivery mode 不同，**不**走 `smp_ipi_send`。
 - **Vector**：固定 `0x30`（IDT 项 48）。所有 soft IPI 共享这一个向量，区分靠 pending bit。
-- **其余字段**（`arch_smp_ipi_send` 显式传入）：dest mode **Physical**（按 APIC id，本仓库假设 `cpu_id == APIC id`）、trigger **EDGE**、level **ASSERT**、destination shorthand **NO**（不用 all-inclusive 等广播简写，逐核单发）。
+- **其余字段**（`arch_smp_ipi_send` 显式传入）：dest mode **Physical**（ICR dest = `cpu_hw_id(cpu_id)` 的 APIC id）、trigger **EDGE**、level **ASSERT**、destination shorthand **NO**（不用 all-inclusive 等广播简写，逐核单发）。
 
 #### 1.1.2 aarch64 GIC SGI 要点
 
@@ -124,7 +124,7 @@ DEFINE_PER_CPU(atomic64_t, smp_ipi_pending);
 
 ### 6.1 门铃送到哪颗核（实现上的假设）
 
-**x86_64：** `arch_smp_ipi_send` 入口先检查 `arch_irq_type` 必须是 xAPIC / x2APIC，否则（PIC 遗留模式，无 LAPIC）直接返回 `-E_RENDEZVOS`；再调 `APIC_send_IPI(dest=cpu, SH_NO, EDGE, ASSERT, PHYSICAL, FIXED, vector=0x30)`。这里的 `cpu` 直接当成 Local APIC id，也当成软件 `cpu_id`（编号不连续时须先用 `cpu_is_online` 排除空号）。`APIC_send_IPI` 内部对非法 irq type 还有一道静默 return——两处检查冗余但一致（§1.1.1 的 DS 等待与先高后低写序见彼处）。
+**x86_64：** `arch_smp_ipi_send` 入口先检查 `arch_irq_type` 必须是 xAPIC / x2APIC，否则（PIC 遗留模式，无 LAPIC）直接返回 `-E_RENDEZVOS`；再取 `cpu_hw_id(cpu_id)`（非法 / `>0xff` → `-E_IN_PARAM`），`APIC_send_IPI(dest=apic, …, FIXED, vector=0x30)`。参数 `cpu_id` 是稠密 logical，不是 APIC id。`APIC_send_IPI` 内部对非法 irq type 还有一道静默 return——两处检查冗余但一致（§1.1.1 的 DS 等待与先高后低写序见彼处）。
 
 **aarch64：** 检查顺序为 **先越界后绑定**：
 
@@ -225,7 +225,7 @@ error_t arch_smp_ipi_send(cpu_id_t cpu);
 |--|--------|---------|
 | 向量 / INTID | IDT **`0x30`** | SGI **0**，对应 trap **64** |
 | send | ICR FIXED（含 DS 等待与先高后低写序，§1.1.1）；非 APIC 模式返回 `-E_RENDEZVOS` | SGIR self / specified；`cpu≥8` 返回 `-E_IN_PARAM`，`gic.send_sgi` 未绑定返回 `-E_RENDEZVOS` |
-| 假设 | `cpu` = APIC id | GIC CPU IF 编号 == 逻辑 id |
+| 假设 | ICR dest = `cpu_hw_id(cpu)`（APIC id） | GIC 目标 = 稠密 logical id |
 
 ### 7.4 与 TLB 的分工
 
@@ -256,6 +256,8 @@ error_t arch_smp_ipi_send(cpu_id_t cpu);
 ---
 
 ## 11. 变更记录
+
+- 2026-11-24：x86 `arch_smp_ipi_send` 经 `cpu_hw_id` 取 APIC dest（§1/§6/§8）；不再假设 `cpu_id == APIC id`。
 - 2026-11-19：底子首评批次——§7 opener。事实沿用 11-14/15。
 - 2026-11-15：Maintainer 复审前可读性通读。跨篇引用统一既定昵称与裸编号：门铃硬件句补 `26-平台中断-x86_64-APIC与PIC.md`/`27-平台中断-aarch64-GIC.md`，`32-TLB_shootdown与跨核一致性.md` 全称→`32-TLB_shootdown与跨核一致性.md`，「MM 的 TLB 策略篇」→「TLB 篇（`11-TLB与缓存一致性.md`）」；「拓扑篇」→「SMP 篇（`28-SMP启动与处理器拓扑.md`）」（沿 `16-CPU亲和性-创建时绑核.md`/`29-per-CPU数据与访问约定.md` 先例）；篇内三处裸用「TLB 篇」原实指 `32-TLB_shootdown与跨核一致性.md`，与全仓既定昵称（`11-TLB与缓存一致性.md`）撞名，改为显式 `32-TLB_shootdown与跨核一致性.md` / `11-TLB与缓存一致性.md` 并按实际归属拆开分工句；§9 消费者句语病修正（「grep…仅此一处消费者」→「grep…，消费者仅此一处」）。`RENDEZVOS_SMP_IPI_MAX`=16u（`include/rendezvos/limits.h`）、`IPI_ID_INVALID` 无 .c 使用者、唯一消费者 `arch_smp_tlb_flush.c` 复核属实；事实层沿用 11-14 核验，未再改动。
 

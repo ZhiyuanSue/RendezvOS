@@ -65,7 +65,7 @@ u16 get_elf_machine(vaddr elf_header_ptr);
         (Elf32_Shdr *)(elf_header_ptr + ELF32_HEADER(elf_header_ptr)->e_shoff)
 #define ELF32_SH_NUM(elf_header_ptr) (ELF32_HEADER(elf_header_ptr)->e_shnum)
 #define get_section_header_ptr_by_index_32(elf_header_ptr, index) \
-        ((Elf32_Shdr *)ELF32_FIRST_SH_ADDR(elf_header_ptr) + index)
+        (ELF32_FIRST_SH(elf_header_ptr) + (index))
 
 #define for_each_section_header_32(elf_header_ptr)                            \
         for (Elf32_Shdr *shdr_ptr = ELF32_FIRST_SH(elf_header_ptr),           \
@@ -78,7 +78,7 @@ u16 get_elf_machine(vaddr elf_header_ptr);
         (Elf64_Shdr *)(elf_header_ptr + ELF64_HEADER(elf_header_ptr)->e_shoff)
 #define ELF64_SH_NUM(elf_header_ptr) (ELF64_HEADER(elf_header_ptr)->e_shnum)
 #define get_section_header_ptr_by_index_64(elf_header_ptr, index) \
-        ((Elf64_Shdr *)ELF64_FIRST_SH_ADDR(elf_header_ptr) + index)
+        (ELF64_FIRST_SH(elf_header_ptr) + (index))
 
 /**
  * @brief using shdr_ptr Iterate Elf64_Shdr from e_shoff for e_shnum entries.

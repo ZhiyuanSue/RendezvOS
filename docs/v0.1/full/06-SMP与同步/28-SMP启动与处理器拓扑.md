@@ -2,7 +2,7 @@
 
 v0.1 · 2026-10-04
 
-本篇对应的源码是：`kernel/smp/smp.c`、`include/rendezvos/smp/smp.h`、`include/rendezvos/smp/cpu_id.h`、`include/rendezvos/smp/cpu_topology.h`，以及 `arch/x86_64/boot/smp.c`、`arch/aarch64/boot/smp.c`。
+本篇对应的源码是：`kernel/smp/smp.c`、`include/rendezvos/smp/smp.h`、`include/rendezvos/smp/cpu_id.h`、`include/rendezvos/smp/cpu_topology.h`，以及 `arch/x86_64/boot/smp.c`、`arch/x86_64/acpi/arch_madt.c`、`arch/aarch64/boot/smp.c`、`arch/aarch64/boot/start_arch.c`（`arch_enumerate_cpus`）。
 
 启动总览里，最先起来的核叫 **BSP**，其余后来被叫醒的核叫 **AP**。总览写过：BSP 在 `cmain` 末尾才调 `start_smp`；AP 从汇编入口进 `start_secondary_cpu`。`ap_start` / `ap_entry` 本身怎样从实模式或关着 MMU 走到能跑 C，见平台启动篇（`04-平台启动-x86_64.md`/`05-平台启动-aarch64.md`）。本篇接着讲：**怎样把其它核叫醒，叫醒之后 BSP 与 AP 各自还要补什么，以及 `cpu_id` 在 x86_64 / aarch64 上怎么编号。**
 
@@ -52,7 +52,7 @@ flowchart TB
 
 不在本篇做：运行期 hotplug、NUMA、aarch64 的 `spin-table`。GDT / 开 MMU / GIC `init_distributor` 与 `init_cpu_interface` 的分工，以平台启动篇为准。ICR 各位、PSCI function id，以 APIC 篇、PSCI 篇为准；本篇只留启核用到的那一层。
 
-失败时：x86_64 对某核轮询约十秒仍非 `cpu_enable` 则打日志、放弃这颗核，继续尝试下一个。aarch64 没有这层超时：等单核就绪是**无超时的忙等**；且 `cpu_on` 失败时**必然** `NR_CPU++`，并且 `continue` 不会推进设备树遍历，会在**同一个节点**上无限重试（这是已知严重缺口，机制见 §6.5）。当然，按照设计，我们不应该期望在这种情况下后面测试可以正常工作，如果发生这种情况，请务必进行调试更改启动多核心这部分内容。AP 上 `virt_mm_init` / `arch_start_core` 失败则直接返回，**还没有**把自己标成 `cpu_enable`（x86_64 的 BSP 会等到超时后放弃；aarch64 的 BSP 会永远等下去）。`init_proc` 排在标 `cpu_enable` **之后**：它失败时这颗核在 BSP 看来已经起来了，但本核不会再等 `all_enabled`，也不会跑 `do_init_call`。
+失败时：两架构对某核轮询约十秒仍非 `cpu_enable` 则打日志、放弃这颗核（槽位保持 `cpu_disable`，logical id **不重用**），继续尝试下一个；`cpu_on` / 栈分配失败同理跳过。AP 上 `virt_mm_init` / `arch_start_core` 失败则直接返回，**还没有**把自己标成 `cpu_enable`（BSP 超时后放弃）。`init_proc` 排在标 `cpu_enable` **之后**：它失败时这颗核在 BSP 看来已经起来了，但本核不会再等 `all_enabled`，也不会跑 `do_init_call`。
 
 ---
 
@@ -79,27 +79,29 @@ flowchart TB
 
 | 符号 | 含义 |
 |------|------|
-| `RENDEZVOS_MAX_CPU_NUMBER` | 编译时允许的 `cpu_id` 最大值加一（默认 128，或与 `NR_CPUS` 取较小者）。唤醒时从 0 扫到此上限减一 |
-| `NR_CPU` | 运行时认为有多少个核。初值 1。x86_64 在 `arch_parser_madt` 里改成合法 Local APIC 条目个数——只计带 `Local_APIC_flags_enable` 且 APIC id 不越界的条目；disabled 条目在 `switch` 里 `break`（**只跳出 case，不跳出** `for_each_madt_ctrl_head`），等于跳过并继续扫后续条目。aarch64 在 `arch_start_smp` 里先改回 1，再每处理完一颗加一（`cpu_on` 失败路径也必然加，且会卡在同一设备树节点反复重试，见 §2、§6.5） |
+| `RENDEZVOS_MAX_CPU_NUMBER` | 编译时允许的 `cpu_id` 最大值加一（默认 128，或与 `NR_CPUS` 取较小者）。枚举不得越过此上限；唤醒循环扫 **`0 .. NR_CPU-1`**（不是扫到 MAX） |
+| `NR_CPU` | 运行时已枚举的核个数（稠密 `0 .. NR_CPU-1`）。初值 1。x86_64 在 `arch_parser_madt` 计入 Enabled Local APIC（disabled 只 `break` 出 switch case，继续扫表）；aarch64 在 `arch_start_platform` 的 `arch_enumerate_cpus` 计入 `enable-method=psci` 的 DT `cpu` 节点。唤醒失败**不**改 `NR_CPU` |
 | `NR_CPUS` | 构建宏，由构建系统注入，见`01-构建与链接.md`。仅为 1 时可以不启 AP |
-| `CPU_STATE` | 每个 `cpu_id` 一份：`no_cpu` / `cpu_disable` / `cpu_enable` |
-| `BSP_ID` | 软件侧认定的 BSP 编号。x86_64 由 `arch_cpu_info` 写成 APIC id；aarch64 固定 0 |
+| `CPU_STATE` | 每个 **logical** `cpu_id` 一份：`no_cpu` / `cpu_disable` / `cpu_enable` |
+| `BSP_ID` | 软件 BSP 编号；定义时即为 **0**（两架构相同）。硬件身份进 `cpu_hw_map`，不写进 `BSP_ID` |
+| `cpu_hw_map` / `cpu_hw_id` | logical → 硬件 dest（x86 Local APIC id；aarch64 MPIDR affinity / DT `reg`）。`arch_cpu_info` 用本核寄存器种子 BSP；枚举阶段填 AP |
 
-### 4.2 两套软件编号规矩
+### 4.2 软件编号与硬件 dest
 
-同一套编排代码，两套 ISA 给 `cpu_id` 的方式不同：
+两架构统一：**稠密 logical `cpu_id`（BSP=0，AP=1,2,…）**；叫醒用的硬件号在 `cpu_hw_map`。
 
 | | x86_64 | aarch64 |
 |--|--------|---------|
-| 发现核 | MADT Local APIC | 设备树 `type=cpu` 且 `enable-method=psci` |
-| `cpu_id` | **APIC id 直接当编号**（可有空号，如只有 0 和 2） | **从 0 连着数**（BSP 固定 0，AP 为 1,2,…） |
-| 叫醒目标 | **APIC**的 ICR 寄存器的 dest字段 = APIC id | PSCI的 `cpu_on`调用的目标 = 节点 `reg`；第三个参数才是软件 `cpu_id` |
-| `BSP_ID` | 等于 BSP 的 APIC id | 0（要求 BSP 节点 `reg` 也是 0） |
+| 发现核（平台期） | MADT Local APIC（`arch_parser_madt`） | DT `type=cpu` 且 `enable-method=psci`（`arch_enumerate_cpus`） |
+| `cpu_id` | 稠密 logical | 稠密 logical |
+| 叫醒 dest | ICR dest = `cpu_hw_id(cpu_id)`（APIC id） | `cpu_on` 目标 = `cpu_hw_id(cpu_id)`（`reg` / MPIDR affinity）；context = logical id |
+| `BSP_ID` | 0 | 0（DT 里 BSP 的 `reg` 不必为 0；靠与 `cpu_hw_id(BSP_ID)` 比对认出） |
 
 不变量：
 
-- AP 串行拉起，同一块 `setup_info` 同时只服务一颗核；每唤醒下一颗前必须改写 `ap_boot_stack_ptr`（以及 x86 路径上的 `cpu_id`）。
-- x86_64 上 `NR_CPU`（条目个数）和「最大 APIC id + 1」不是一回事。若误用「`cpu_id` 必须 `< NR_CPU`」，会把本来存在的 APIC id 2 判成越界——这也是 `cpu_is_online` 与 `cpu_id_is_online` 语义分叉的根因（接口对照见 §7.4）。
+- AP 串行拉起，同一块 `setup_info` 同时只服务一颗核；每唤醒下一颗前必须改写 `ap_boot_stack_ptr`（以及 x86 路径上的 `cpu_id`；aarch64 还经 `cpu_on` context）。
+- 枚举时预留 BSP 为 slot 0，再给 AP 顺号；MADT/DT 条目顺序不影响 BSP=0。
+- 唤醒失败 / 超时：槽位保持 `cpu_disable`，**不**回收 logical id。
 
 `cpu_id` 如何从 BSP 传递给 AP ：x86_64 由 BSP 在发 SIPI 前写入 `setup_info`；aarch64 经 `cpu_on` 第三个参数传入，由 `ap_entry` 写入。
 
@@ -107,11 +109,11 @@ flowchart TB
 
 AP 把自己标成 `cpu_enable` 之后，空转等 `all_enabled`。BSP 必须在 `arch_start_smp` **整段返回后**才写成试完——不能边叫醒边宣布。
 
-各 ISA 在 `arch_start_smp` 内部怎么等单核就绪，属于实现细节（§6.4 / §6.5），而且**两边的耐心不同**：x86_64 在循环里轮询各目标核的 `CPU_STATE`，约十秒不到就放弃那颗核、继续下一个；aarch64 每 `cpu_on` 一次就忙等 `CPU_STATE[当前 NR_CPU]`，**没有超时**，等到 `enable` 才 `NR_CPU++`。
+各 ISA 在 `arch_start_smp` 内部怎么等单核就绪：两架构均约十秒超时后放弃该核、继续下一颗（§6.4 / §6.5）。
 
-### 4.4 处理器拓扑（占位）
+### 4.4 处理器拓扑与 hw map
 
-预留了 `cpu_topology_root` 下挂 `cpu_socket`、`cpu_cluster`、`cpu_core`。当前全是空结构体，无 walker、无查询。现行 `cpu_id` 来自 MADT / DTB+PSCI，**不**经过这棵树。
+`cpu_topology.h` 里：`cpu_hw_map` / `cpu_hw_id` / `set_cpu_hw_id` 是现行逻辑↔硬件对照；`cpu_socket` / `cpu_cluster` / `cpu_core` 仍是空占位（无 walker）。现行 `cpu_id` 来自 MADT / DT 枚举填表，**不**经过拓扑树。
 
 ### 4.5 本核 per-CPU 区何时可用
 
@@ -120,7 +122,7 @@ AP 把自己标成 `cpu_enable` 之后，空转等 `all_enabled`。BSP 必须在
 | BSP | 对于percpu区域，物理内存启动分配了该区域并清空后，就存在了，BSP需要`cmain`：`arch_cpu_info` 之后、`virt_mm_init` 之前，确定参数 `BSP_ID`以调用`arch_enable_percpu` |
 | AP | `start_secondary_cpu` 尽早，参数 `setup_info->cpu_id`获取自己的cpuid就可以`arch_enable_percpu`了。 |
 
-编号规矩见 §4.2。x86_64 启动时 `CPUID（EAX=1）` 只有 8 位 APIC id；不连续或更宽时要另做对照，见启动总览 §10。更细的 `percpu()` 约定见 `29-per-CPU数据与访问约定.md`。
+编号规矩见 §4.2。x86 启动时 `CPUID（EAX=1）` 读 8 位 APIC id 种子 BSP 的 `cpu_hw_map`；更宽/稀疏 APIC 经 map 翻译，不再当数组下标。更细的 `percpu()` 约定见 `29-per-CPU数据与访问约定.md`。
 
 ---
 
@@ -130,9 +132,11 @@ AP 把自己标成 `cpu_enable` 之后，空转等 `all_enabled`。BSP 必须在
 |------|------|
 | `kernel/smp/smp.c` | 跨架构的`start_smp`多核心启动、跨架构的AP启动`start_secondary_cpu`、全局多核心启动同步记录`all_enabled` |
 | `include/rendezvos/smp/smp.h`、`cpu_id.h` | 编排入口、`cpu_is_online`、`NR_CPU` / `BSP_ID` / `CPU_STATE`等辅助函数和宏 |
-| `arch/x86_64/boot/smp.c` | 实现x86_64架构下的多核心启动，拷 `ap_start`代码到低地址、发INIT ipi、SIPI ipi、等待所有核心启动、清低地址的跳板`clean_tmp_page_table` |
+| `arch/x86_64/boot/smp.c` | x86 唤醒：拷 `ap_start`、INIT/SIPI、约十秒超时、`clean_tmp_page_table` |
+| `arch/x86_64/acpi/arch_madt.c` | Local APIC → 稠密 map / `NR_CPU` |
 | `arch/x86_64/boot/boot.S` 的 `ap_start` | AP 入口汇编；步骤见 x86 平台篇 |
-| `arch/aarch64/boot/smp.c` | 实现aarch64架构下的多核心启动，按设备树串行 `cpu_on` |
+| `arch/aarch64/boot/start_arch.c` | `arch_enumerate_cpus`：DT → 稠密 map / `NR_CPU` |
+| `arch/aarch64/boot/smp.c` | aarch64 唤醒：串行 `cpu_on` + 约十秒超时 |
 | `arch/aarch64/boot/boot.S` 的 `ap_entry` | AP 入口汇编；见 aarch64 平台篇 |
 | `include/rendezvos/smp/cpu_topology.h` | 逻辑↔hw map + 拓扑占位（§4.4） |
 
@@ -208,26 +212,26 @@ sequenceDiagram
   participant SI as setup_info（共用）
   participant AP as 目标核
 
-  BSP->>SI: ap_boot_stack_ptr、cpu_id=APIC id
-  BSP->>AP: SIPI×2（入口 0x1000）
+  BSP->>SI: ap_boot_stack_ptr、cpu_id=logical id
+  BSP->>AP: SIPI×2（入口 0x1000；ICR dest=`cpu_hw_id`）
   AP->>SI: 读栈顶与 cpu_id
   AP->>AP: start_secondary_cpu
   AP-->>BSP: CPU_STATE[cpu_id]=enable
 ```
-关于x86_64的`arch_start_smp`：
+关于x86_64的`arch_start_smp`（枚举已在 MADT 完成）：
 1. BSP 自己的 `CPU_STATE = cpu_enable`。
 2. 若 `NR_CPU == 1`：不拷代码、不发 IPI，但仍调用 `clean_tmp_page_table`（拆启动早期低地址恒等映射；`bsp_entry` 进 `cmain` 时故意不拆，见 x86 平台篇）。
-3. 若 `NR_CPU > 1`：关本核可屏蔽中断，拷 `ap_start`，发 INIT（all-ex-self），等约 10 ms；再对每个 `CPU_STATE[i]==cpu_disable`：从 BSP 的 `kallocator` 分配 16 页栈（**分配失败则打日志、跳过这颗核**，继续下一个 i）、写 `ap_boot_stack_ptr` 与 `cpu_id=i`、SIPI 两次（间隔约 200 µs）、轮询至 `cpu_enable` 或约十秒超时（超时打日志 `cpu %d cannot enable after 10s` 后继续下一颗）；然后开中断，清掉 `0x1000`，并 `clean_tmp_page_table`（拆启动早期低地址恒等映射；`NR_CPU==1` 的早退路径同样会执行这一步）。
+3. 若 `NR_CPU > 1`：关本核可屏蔽中断，拷 `ap_start`，发 INIT（all-ex-self），等约 10 ms；再对每个 `CPU_STATE[i]==cpu_disable`：从 BSP 的 `kallocator` 分配 16 页栈（**分配失败则打日志、跳过这颗核**）、写 `ap_boot_stack_ptr` 与 `cpu_id=i`、按 `cpu_hw_id(i)` 发 SIPI 两次（间隔约 200 µs）、轮询至 `cpu_enable` 或约十秒超时（超时打日志后继续下一颗；id 保留）；然后开中断，清掉 `0x1000`，并 `clean_tmp_page_table`。
 
-另外注意 `CPU_STATE[i]` 在 x86_64 上**直接以 APIC id 为下标**：`arch_parser_madt` 就是按 `per_cpu(CPU_STATE, apic_id)=cpu_disable` 预置的，BSP 自己的条目则在循环前先被改写成 `cpu_enable`，所以不会给自己发 SIPI。
+`CPU_STATE` / 循环下标都是 **logical id**；MADT 已把 APIC id 写入 `cpu_hw_map`。
 
-### 6.5 aarch64：`arch_start_smp` 怎么做
+### 6.5 aarch64：枚举与 `arch_start_smp`
 
-背景见 §6.2；function id / SMC·HVC 见 `39-PSCI与处理器电源-aarch64.md`。`ap_entry` 的汇编启动到`start_secondary_cpu`之前的内容，见 aarch64 平台篇。
+背景见 §6.2；function id / SMC·HVC 见 `39-PSCI与处理器电源-aarch64.md`。`ap_entry` 见 aarch64 平台篇。
 
-`setup_info` 同样是 BSP 和 AP 共用的那一块。栈顶仍由 BSP 在 `cpu_on` 之前写入 `ap_boot_stack_ptr`。软件 `cpu_id` 不走结构体由 BSP 直写，而是 `cpu_on` 的第三个参数（当时的 `NR_CPU`），`ap_entry` 把入口寄存器 `x0` 存进 `setup_info.cpu_id`。这也必须一颗一颗来。这和 Linux arm64「AP 入口 `x0–x3` 为 0」不同。
+**枚举**在 `arch_start_platform` 的 `arch_enumerate_cpus`：遍历 DT `type=cpu`，要求 `enable-method=psci`；BSP 用 `cpu_hw_id(BSP_ID)`（来自 MPIDR）比对 `reg` 认出自己并记录 `cpu_device_node`；其余核顺号写入 map、`CPU_STATE=cpu_disable`、递增 `NR_CPU`。`spin-table` 拒绝。
 
-`enable-method` 必须是 `psci`；`spin-table` 直接拒绝（没实现）。
+**唤醒**在 `arch_start_smp`：只对已枚举的 `cpu_disable` 槽做 `cpu_on`。`setup_info` 共用；栈顶写入 `ap_boot_stack_ptr`；logical id 经 `cpu_on` 第三参数（context）传入，`ap_entry` 写入 `setup_info.cpu_id`（与 Linux arm64「入口 x0–x3 为 0」不同）。
 
 ```mermaid
 sequenceDiagram
@@ -236,23 +240,18 @@ sequenceDiagram
   participant FW as 固件
   participant AP as 目标核
 
-  BSP->>SI: 写 ap_boot_stack_ptr
-  BSP->>BSP: CPU_STATE[NR_CPU]=disable
-  BSP->>FW: cpu_on(reg, PHY(ap_entry), context=NR_CPU)
+  BSP->>SI: 写 ap_boot_stack_ptr、cpu_id=logical
+  BSP->>FW: cpu_on(cpu_hw_id, PHY(ap_entry), context=logical)
   FW->>AP: 从 ap_entry 取指（x0=context）
   AP->>SI: 把 x0 写入 cpu_id
   AP->>AP: 开 MMU → start_secondary_cpu
-  AP-->>BSP: CPU_STATE[NR_CPU]=enable
-  BSP->>BSP: NR_CPU++
+  AP-->>BSP: CPU_STATE[logical]=enable
 ```
+
 关于 aarch64 的 `arch_start_smp`：
-1.`NR_CPU = 1`，BSP `CPU_STATE = enable`；若 `NR_CPUS==1` 返回。否则关中断，按设备树 `type=cpu` 遍历：要有 `reg`，`enable-method` 必须是 `psci`，`reg` 等于 `BSP_ID`（aarch64 上恒为 0）的当 BSP 跳过。其余核：分出 16 页作为栈、写 `ap_boot_stack_ptr`、`CPU_STATE[NR_CPU]=disable`，再
-
-2.`cpu_on(reg, PHY(ap_entry), context = 当前 NR_CPU)`。
-
-3. 成功则把该节点记入 `per_cpu(cpu_device_node, NR_CPU)`，再**无超时**忙等 `CPU_STATE[NR_CPU]==enable`，然后 `NR_CPU++`。
-
-⚠ 失败路径目前是一个已知严重缺口（本篇按代码现状如实记录，是否改动代码需另行评估）：`cpu_on` 返回失败时会 `pr_error`、**无条件** `NR_CPU++` 然后 `continue`；而这条 `continue` 并不会推进遍历用的 `cpu_node`（只有循环体末尾的 `next_cpu_node` 才推进）。于是这颗失败的核会被**无限重试**，`NR_CPU` 随之无界增长。缺 `reg`、`enable-method` 非 `psci` 时的 `continue` 同样不推进节点，是同一类问题。此外成功路径的等待本身也没有超时：`cpu_on` 成功但 AP 在写下 `cpu_enable` 之前挂死，BSP 就永远停在 `while` 里空转——这与 x86_64 的「十秒后放弃这颗核」不对称（§4.3、§6.4）。
+1. BSP `CPU_STATE = enable`；若 `NR_CPUS==1` 或 `NR_CPU<=1` 返回。
+2. 关中断；对每个 `cpu_disable` 的 logical id：分配 16 页栈（失败则跳过）、`cpu_on(hwid, PHY(ap_entry), context=cpu)`；成功则约十秒轮询 `cpu_enable`，超时打日志并保留槽位；`cpu_on` 失败同样跳过。
+3. 开中断。
 
 ### 6.6 AP：`start_secondary_cpu`
 
@@ -302,8 +301,8 @@ void arch_start_smp(struct setup_info *arch_setup_info);
 
 | 架构 | 做什么 |
 |------|--------|
-| x86_64 | `ap_start`@`0x1000`；发 INIT 后对每个 `cpu_disable` SIPI×2，单核轮询约十秒超时后放弃；清跳板；`clean_tmp_page_table`。 |
-| aarch64 | DTB `cpu` + `psci`；`cpu_on(reg, PHY(ap_entry), NR_CPU)`；等待无超时；`cpu_on` 失败**必** `NR_CPU++` 且在同一设备树节点上无限重试（§6.5）。 |
+| x86_64 | 枚举已在 MADT；`ap_start`@`0x1000`；INIT 后对每个 `cpu_disable` 按 `cpu_hw_id` SIPI×2，约十秒超时；清跳板；`clean_tmp_page_table`。 |
+| aarch64 | 枚举在 `arch_enumerate_cpus`；`cpu_on(hwid, PHY(ap_entry), context=logical)`；约十秒超时；失败/超时保留 id（§6.5）。 |
 
 ### 7.4 查询是否 online
 
@@ -318,7 +317,7 @@ enum cpu_status { no_cpu, cpu_disable, cpu_enable };
 | 接口 / 符号 | 说明 |
 |-------------|------|
 | `cpu_is_online` | 先查 `cpu_id < RENDEZVOS_MAX_CPU_NUMBER`（越界直接 false），再看 `CPU_STATE == cpu_enable`。发 IPI 用这个。 |
-| `cpu_id_is_online` | **不归本篇**（`thread.h`）：依次查越界、`NR_CPU <= 0 \|\| cpu >= NR_CPU`、`per_cpu(core_tm, cpu) != NULL`，假定编号连着排。APIC id 不连续时会误判；选核创建线程见 `16-CPU亲和性-创建时绑核.md`。 |
+| `cpu_id_is_online` | **不归本篇**（`thread.h`）：依次查越界、`NR_CPU <= 0 \|\| cpu >= NR_CPU`、`per_cpu(core_tm, cpu) != NULL`（稠密编号与现行 map 一致）；选核创建线程见 `16-CPU亲和性-创建时绑核.md`。 |
 
 两个 online 判据之间还有个时序窗口：`CPU_STATE=cpu_enable` 在 `init_proc` **之前**写下，`core_tm` 在 `init_proc` **之后**才挂上（§6.6），所以 AP 启动过程中存在 `cpu_is_online` 已真、`cpu_id_is_online` 未真的短暂窗口。
 | `NR_CPU` / `BSP_ID` / `CPU_STATE` | 含义见 §4.1。 |
@@ -341,13 +340,15 @@ enum cpu_status { no_cpu, cpu_disable, cpu_enable };
 
 ## 10. 限制与后续
 
-拓扑结构体仍是空占位。`cpu_is_online` 与 `cpu_id_is_online` 在 APIC id 不连续时不一致（§7.4）。x86_64 缺「APIC id 到数组下标」对照层——演进项见 `v0.1/evolution/TODO.md` **E16**（v0.1 不承诺稀疏 APIC 拓扑正确）。aarch64 的缺口比旧版所述更重：`cpu_on` 失败**必然** `NR_CPU++`，且失败后 `continue` 不推进 `cpu_node`，会在同一设备树节点上无限重试；等单核就绪也没有超时（§6.5，疑似代码缺陷，本篇仅如实记录、未改代码）。MADT 侧：`arch_parser_madt` 检查 `Local_APIC_flags_enable`，disabled 打印后 `break` 出 **switch case** 并继续 `for_each`——即跳过该条目，**不会**截断整表扫描（曾误记为整表停止，已更正）。
+拓扑树（socket/cluster/core）仍是空占位；现行只依赖 `cpu_hw_map`（**E16 已关闭**）。唤醒失败/超时保留 logical id，可能留下永久 `cpu_disable` 空洞（与「稠密 0..NR_CPU-1」并存——空洞仍计入 `NR_CPU`）。MADT disabled：`break` 仅出 switch case，不截断整表（曾误记为停扫，已更正）。aarch64 仍不支持 `spin-table`。
 
 ---
 
 ## 11. 变更记录
 
-- 2026-11-24：更正 MADT disabled 的 `break` 语义——仅为 `switch` case 出口，**不**截断 `for_each_madt_ctrl_head`（§4.1 / §10）；此前「遇 disabled 停整表」为误读。
+- 2026-11-29：§4.1——唤醒扫 `0..NR_CPU-1`（非 `RENDEZVOS_MAX_CPU_NUMBER`）。
+- 2026-11-24：稠密 logical id + `cpu_hw_map`（关 E16）；aarch64 枚举迁 `arch_start_platform`，唤醒与 x86 同约十秒超时；§2/§4/§5/§6.4–§6.5/§7.3–§7.4/§10 对齐代码。
+- 2026-11-24：更正 MADT disabled 的 `break` 语义——仅为 `switch` case 出口，**不**截断 `for_each_madt_ctrl_head`；此前「遇 disabled 停整表」为误读。
 - 2026-11-19：底子首评批次——平台启动篇补号；§7 opener。事实沿用 11-14 核验。
 - 2026-11-14：对照代码逐节校正。x86_64：补单核约十秒超时后放弃、栈分配失败跳过该核、`CPU_STATE` 以 APIC id 为下标、`clean_tmp_page_table` 早退路径也执行（§2/§6.4/§7.3）。aarch64：等待**无超时**；`cpu_on` 失败**必然** `NR_CPU++` 且 `continue` 不推进 `cpu_node`，同一节点无限重试（原「仍可能」低估了严重性；疑似代码缺陷，仅记录不改码，§2/§4.1/§4.3/§6.5/§7.3/§10）。§10 撤销「MADT disabled 未过滤」——现由 `Local_APIC_flags_enable` 过滤（当时误写 `break` 停整表，已于 11-24 更正）。§7.4 补 `cpu_is_online` 越界前置检查、`cpu_id_is_online` 完整判定链与 `cpu_enable`→`core_tm` 就绪窗口。§9 明确 `[ CPUx ]` 需 `HELLO` 宏、`smp_test` 为启动后的多核并发用例矩阵而非启动判据。
 - 2026-10-24：`NR_CPU` 来源改为 `arch_parser_madt`（原笼统「解析 MADT」）。

@@ -262,7 +262,7 @@ DEFINE_PER_CPU(..., smp_tlb_flush_message);
 | `arch_tlb_invalidate_kernel_page(addr)` | `invlpg` | `tlbi vaale1` | handler 页回收等本地内核失效 |
 | `arch_tlb_invalidate_vspace_page(asid, addr)` | CR3 读回写回（两参忽略） | `tlbi aside1`（addr 忽略） | `schedule()` 刷旧 AS（§4.2） |
 | `arch_tlb_invalidate_all` | CR3 读回写回 | `tlbi vmalle1` | IPI handler 的 `flush_all` 档 |
-| `arch_tlb_invalidate_range(asid, start, end)` | 逐页 `invlpg` 循环 | 逐页 `tlbi vae1` 循环 | **全树暂无调用者** |
+| `arch_tlb_invalidate_range(asid, start, end)` | 逐页 `invlpg` 循环 | 逐页 `tlbi vae1` 循环 | 本地 range API（现行 map/unmap 走 page/all_core） |
 
 两点补充：
 
@@ -290,7 +290,6 @@ DEFINE_PER_CPU(..., smp_tlb_flush_message);
 - aarch64 广播成本与 mask 解耦。
 - 无 PCID。
 - aarch64 对 `asid >= 2^16` 的 vspace 级失效与 range 静默 return（`tlbi` 操作数 ASID 字段 16 bit），依赖 ASID 分配器不产出越界值。
-- `arch_tlb_invalidate_range` 两 arch 均已定义但**未接线**；且 x86 版本质仍是逐页 `invlpg`，并不比逐页调用省指令，接线前只是占位。
 
 ---
 

@@ -86,10 +86,8 @@ POSIX errno 与 Linux 内核的 `error_t` 取向相反：POSIX errno 是正数�
 | `-E_REND_PORT_CLOSED` | `E_REND_PORT_CLOSED` | 9 | send / recv |
 | `-E_REND_OVERFLOW` | `E_REND_OVERFLOW` | 5 | IPI / page_slice / radix（**不仅** IPI） |
 | `-E_REND_NO_MSG` | `E_REND_NO_MSG` | 3 | 空队列 |
-| （无调用） | `E_REND_IPC` | 0 | **仅枚举，全仓库零引用**——头文件注释写「IPC protocol failure」，但 IPC 各失败路径实际返回的是更具体的码；死码，勿编造语义 |
-| （无调用） | `E_REND_ABANDON` | 0 | **仅枚举**；死码，勿编造语义 |
-
-`E_REND_IPC` 与 `E_REND_ABANDON` 是仅有的两个死码：枚举里占位（1027、1029），任何 `.c`/`.h` 都不引用。旧版表格曾给 `E_REND_IPC` 编排了「IPC 协议失败」的使用域，已按代码现状作废。
+| （无调用） | `E_REND_IPC` | 0 | 枚举预留（1027）；现行 IPC 失败用更具体的码 |
+| （无调用） | `E_REND_ABANDON` | 0 | 枚举预留（1029） |
 
 ### 4.2 各 ISA 怎么真正关机
 
@@ -183,9 +181,9 @@ enum Error_t {                       /* 值连续：1024 起共 12 个 */
         E_RENDEZVOS = 1024,  /* 起跳，给小 errno 留位 */
         E_IN_PARAM,          /* 1025 */
         E_REND_TEST,         /* 1026 */
-        E_REND_IPC,          /* 1027  死码：全仓库零引用 */
+        E_REND_IPC,          /* 1027  预留 */
         E_REND_AGAIN,        /* 1028 */
-        E_REND_ABANDON,      /* 1029  死码：全仓库零引用 */
+        E_REND_ABANDON,      /* 1029  预留 */
         E_REND_NO_MSG,       /* 1030 */
         E_REND_RC_UNEQUAL,   /* 1031 */
         E_REND_NOFOUND,      /* 1032 */
@@ -196,7 +194,7 @@ enum Error_t {                       /* 值连续：1024 起共 12 个 */
 /* error_t = int（common/types.h:43） */
 ```
 
-勿把正枚举值当作返回值直接传给调用方。常用码见 §4.1；两个死码（`E_REND_IPC`、`E_REND_ABANDON`）在枚举中占位但无人使用，删除与否不影响 ABI 之外的一切。
+勿把正枚举值当作返回值直接传给调用方。常用码见 §4.1。
 
 ### 7.3 Panic / halt
 
@@ -249,7 +247,6 @@ error_t rendezvos_request_poweroff(void);  /* inline in powerd.h */
 
 - panic 简陋：不关中断、无栈回溯、不停其他核；直接 panic 与 powerd 双路径并存（§1）。
 - reboot 未齐（opcode 2 只打日志，`arch_reset` 无人调用）；riscv64 连 `panic.c` 都编不过，loongarch 无分支。
-- `E_REND_IPC`、`E_REND_ABANDON` 两个死码占位。
 - powerd 起不来时无优雅关机出口；powerd 静默丢弃非本模块消息，无日志可查。
 
 ---

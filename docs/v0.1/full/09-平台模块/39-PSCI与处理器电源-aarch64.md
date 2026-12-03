@@ -60,29 +60,25 @@ REBOOT opcode：powerd 仅打印 "reboot not implemented"；arch_reset() 空壳
 
 | 调用方 | 用法 |
 |--------|------|
-| 平台启动（`arch/aarch64/boot/start_arch.c`） | `psci_init()`：DTB 构建、内核参数扫描之后、`gic_probe()` 之前 |
-| `arch_start_smp`（`arch/aarch64/boot/smp.c`） | `psci_func.cpu_on(affinity, PHY(ap_entry), context=逻辑 id)` |
-| `arch_shutdown`（`power_ctrl.h`，`static inline`） | `psci_func.system_off()`，**不检查** `enable` 或指针 |
+| 平台启动（`arch/aarch64/boot/start_arch.c`） | `psci_init()` 后 `arch_enumerate_cpus`（DT→map），再 `gic_probe()` |
+| `arch_start_smp`（`arch/aarch64/boot/smp.c`） | `psci_func.cpu_on(affinity, PHY(ap_entry), context=逻辑 id)`（仅唤醒） |
+| `arch_shutdown`（`power_ctrl.h`，`static inline`） | 查 `enable` / `system_off` 后调用；未就绪则直接返回 |
 | panic / halt 路径（`panic.c`） | `kernel_panic` / `kernel_halt` 最终落到 `arch_shutdown` |
 
 全仓库范围内 `psci_init` 只有 `start_arch.c` 一处调用；`psci_func` 表项的实际消费者只有 `smp.c` 的 `cpu_on` 与 `arch_shutdown` 落到的 `system_off` 两个。
 
-**缺口一（不查 enable）：** `psci_func.enable` 在 `smp.c` **不检查**——若 init 失败留下空 `cpu_on`，启核将触发空指针。`arch_shutdown` 同样裸调 `system_off`：init 失败时连 panic / halt 的收尾都会踩空函数指针。启核侧的下一类失败路径缺口见下文缺口二，SMP 篇（`28-SMP启动与处理器拓扑.md`）§6.5 对其另有完整记录。
-
-**缺口二（启核失败不推进遍历）：** `arch_start_smp` 在 `psci_func.cpu_on(...) != psci_succ` 时 `NR_CPU++` 后 `continue`，而这条 `continue` **并不推进 `cpu_node`**（只有循环体末尾的 `next_cpu_node` 标签才推进）——于是失败核被**无限重试**，`NR_CPU` 无界增长，每轮还多分配 16 页栈。缺 `reg`、`enable-method` 非 `"psci"` 时的 `continue` 是同一类问题。机制详见 `28-SMP启动与处理器拓扑.md` §6.5。
-
-**缺口三（未初始化指针入参）：** `smp.c` 对 `property_read_string(method_prop, &method_str)` 的返回码不检查。`property_read_string` 本身是 NULL 安全的（`prop` 为 NULL 时返回 `-E_IN_PARAM` 且不写 `str`），但调用方忽略错误码后，紧跟着的 `strcmp_s(method_str, ...)` 读的是**未初始化**的指针。QEMU virt 的 cpu 节点都带 `enable-method`，故实际不触发。
+**缺口（枚举时忽略 `property_read_string` 返回码）：** `arch_enumerate_cpus` 对 `property_read_string(method_prop, &method_str)` 的返回码不检查；但调用前 `method_str = NULL`，失败后靠 `if (!method_str)` 跳过，**不会**对未初始化指针 `strcmp_s`。QEMU virt 的 cpu 节点都带可解析的 `enable-method`，故实际不触发。
 
 ---
 
 ## 4. 数据结构与不变量
 
 - DTB：`compatible` 含精确条目 `arm,psci`（list 常另有 `arm,psci-0.2`）；`method` = `smc` \| `hvc`。
-- 属性存在性门闩：**依次**检查 `migrate` → `cpu_on` → `cpu_off` → `cpu_suspend` 四个属性名（长度实参含结尾 0：8/7/8/12）；缺任一即 print 并 **提前 return**，且**不清已置上的 `enable`**——可能停在 `enable=true` 且绑定了 `system_off`、但 `cpu_on` 仍为 NULL 的半初始化状态。依赖 QEMU 旧式 DT 常带这些属性名。
+- 属性存在性门闩：**依次**检查 `migrate` → `cpu_on` → `cpu_off` → `cpu_suspend` 四个属性名（长度实参含结尾 0：8/7/8/12）；缺节点 / method / 属性 / 陌生 method 一律 `goto disable_out`：统一打 `[ PSCI ] init failed`，`enable=false`。全部通过后才置 `enable=true`。
 - 正常路径也只绑定 **22 个函数指针中的 7 个**（version、system_off、system_reset、migrate、cpu_on、cpu_off、cpu_suspend）；其余 15 个（affinity_info、mem_protect、feature、cpu_freeze、node_hw_state、system_suspend、state_residency 等）永远保持 NULL。
 - `psci_print_version()` 只在四道门闩全部通过后执行；提前 return 时不会打印版本。
 - **不读** 属性里的 u32 function id——一律用头文件 `#define`（如 `psci_64_cpu_on_func_id`）。
-- `cpu_on`：`target_cpu` = MPIDR affinity（来自 cpu 节点 `reg`）；`context_id` = 稠密逻辑 id（与 x86「APIC id = 下标」不同，见 SMP 篇（`28-SMP启动与处理器拓扑.md`））。
+- `cpu_on`：`target_cpu` = `cpu_hw_id(logical)`（DT `reg` / MPIDR affinity）；`context_id` = 稠密逻辑 id（两架构同模型，见 SMP 篇（`28-SMP启动与处理器拓扑.md`））。
 
 ---
 
@@ -135,50 +131,48 @@ PSCI 常用 function ID（本仓库硬编码常量，与 ARM DEN0022 一致）�
 
 ```text
 find compatible 精确条目 "arm,psci"（list 逐条全等，非前缀）
-  缺节点 / 缺 method / method 陌生 → print 后 enable=false 返回
 读 method → 选 psci_smc 或 psci_hvc
-enable=true；绑定 version / system_off / system_reset
+绑定 version / system_off / system_reset（尚未 enable）
 按序门闩：migrate → cpu_on → cpu_off → cpu_suspend 属性名
-  全在 → 绑定对应包装（仍用硬编码 id）；缺任一 → print 并提前 return
-psci_print_version()  // 仅全通路径；再发一次 PSCI_VERSION
+  缺节点 / method / 属性 / 陌生 method → goto disable_out
+  全在 → 绑定对应包装（仍用硬编码 id）；enable=true；psci_print_version()
+disable_out: print "[ PSCI ] init failed"；enable=false
 ```
 
-缺任一属性名则 print 并 **提前 return**，**不清 `enable`**——可能停在 `enable=true` 且绑定了 `system_off`、但后续指针仍为 NULL 的半初始化状态。
+门闩失败时 `enable` 为 false，避免半初始化对外可用。
 
 `psci_print_version` 把固件返回的版本号译成字母档：major 1 时 minor 0/1/2/3 → `C`/`D`/`E`/`F`；`0.2` → `B`；其余打 `error version`——即内核只认到 PSCI 1.0 时代（`psci.h` 的 FID 集合也止于此，`SYSTEM_OFF_2` 等 1.0+ 功能虽在头文件里有常量却无人调用——另注：`psci.h` 给 `psci_32_system_off_2_func_id` 定的值是 `0x84000015`，与规范表中 SYSTEM_OFF_2 的 `0x84000017` 不符，grep 对表时留意）。
 
 ### 6.3 启核
 
-见 SMP 篇（`28-SMP启动与处理器拓扑.md`）：`enable-method` 必须为 `"psci"`（`strcmp_s` 限长 5 精确匹配，拒绝 spin-table）；串行 `cpu_on` + 等待 `CPU_STATE`。主核遍历 `type=cpu` 设备树节点、逐颗叫醒 AP 的流程：
+见 SMP 篇（`28-SMP启动与处理器拓扑.md`）：**枚举**在 `arch_enumerate_cpus`（`enable-method` 须为 `"psci"`，拒绝 spin-table）；**唤醒**在 `arch_start_smp` 串行 `cpu_on` + 约十秒等 `CPU_STATE`。
 
 ```text
-主核 (boot CPU)                          AP (被唤醒核)
+平台期 arch_enumerate_cpus：DT cpu → cpu_hw_map / NR_CPU（BSP 比对 MPIDR）
+
+主核 arch_start_smp                     AP (被唤醒核)
 ─────────────────                       ─────────────────
-for each cpu 节点 in DT:
-  缺 reg / method 非 psci
-    → print 错误 → continue  ← 缺口二：不推进节点
-  reg == BSP_ID → 跳过，推进下一节点
-  分 16 页 AP 栈（分配失败 → 打日志、推进下一节点，判空齐全）
-  affinity = reg (MPIDR)
+for each logical cpu in 0..NR_CPU-1:
+  非 cpu_disable → skip
+  分 16 页 AP 栈（失败 → 跳过该 id）
   psci_func.cpu_on(
-    affinity,
+    cpu_hw_id(cpu),
     PHY(ap_entry),        ── SMC #0 ──►  固件上电该核
-    context=NR_CPU)                       跳到 ap_entry (PA)
-  若返回 != psci_succ:                      ap_entry (汇编):
-    NR_CPU++ ; continue  ← 缺口二：同节点     设栈 → 进入 C 入口
-      无限重试，NR_CPU 无界增长              置 CPU_STATE=enable
-  成功：记录节点到 per_cpu；
-    无超时忙等 CPU_STATE[NR_CPU]==enable ◄──  通知主核
-    NR_CPU++
+    context=cpu)                          跳到 ap_entry (PA)
+  失败 → 打日志、保留槽位、下一颗           ap_entry → C：
+  成功 → 约 10s 等 CPU_STATE==enable ◄──   置 CPU_STATE=enable
+  超时 → 打日志、保留槽位、下一颗
 ```
 
-**失败路径：** 与直觉相反，三条错误 `continue`（缺 `reg`、method 非 psci、`cpu_on` 失败）**都不会推进 `cpu_node`**——循环里只有末尾的 `next_cpu_node` 标签才推进，所以失败核被**同一节点无限重试**：错误日志刷屏、`NR_CPU` 无界增长（`per_cpu` 下标随之越出上界）、`cpu_on` 失败路径每轮还额外分配 16 页栈。成功路径的等待也**没有超时**：`cpu_on` 成功但 AP 在写下 `cpu_enable` 前挂死，主核就永远停在忙等里（与 x86_64 的「十秒放弃」不对称）。完整机制与 x86 对照见 `28-SMP启动与处理器拓扑.md` §6.5；是否改动代码另行评估。
+编排细节与 x86 对照见 `28-SMP启动与处理器拓扑.md` §6.5。
 
 ### 6.4 关机
 
 ```text
-arch_shutdown（static inline）→ psci_func.system_off()
+arch_shutdown（static inline）
+  enable 且 system_off 非空 → psci_func.system_off()
   → SMC/HVC(psci_system_off_func_id=0x84000008)
+  否则直接返回
 ```
 
 `system_off` 包装返回 `void`；成功则固件断电、不应返回。上游两条链路（实现均在 `kernel/system/`，协议细节见 `40-错误码与panic.md`）：
@@ -186,7 +180,7 @@ arch_shutdown（static inline）→ psci_func.system_off()
 - **优雅关机**：`rendezvos_request_poweroff()`（`powerd.h` 内联，查 port `"powerd"` 发 `KMSG_OP_SYSTEM_POWER_SHUTDOWN`；port 缺失返回 `-E_RENDEZVOS`）→ `powerd_thread` 收到后调 `kernel_halt()`。调用方包括 `main.c`（port 注册 / 消息循环失败）、`kernel/smp/smp.c`、`kernel/mm/mm_user_utils.c` 以及 `modules/test/test.c`（测例收尾）。
 - **panic**：`kernel_panic` **不经 powerd** 直接 `arch_shutdown()`；两者随后都落入 `while(1) arch_cpu_relax()` 兜底。
 
-`arch_reset()` 是空壳（源码注释：「no reboot here, we don't realise it now」）；`powerd` 收到 `KMSG_OP_SYSTEM_POWER_REBOOT` 也只打印 `"reboot not implemented"`。注意 `arch_shutdown` 不检查 `enable` / 指针：若 `psci_init` 失败，到这里的收尾会调用空函数指针。
+`arch_reset()` 是空壳（源码注释：「no reboot here, we don't realise it now」）；`powerd` 收到 `KMSG_OP_SYSTEM_POWER_REBOOT` 也只打印 `"reboot not implemented"`。`arch_shutdown` 在 `enable` / `system_off` 未就绪时直接返回。
 
 ---
 
@@ -218,9 +212,9 @@ extern struct psci_func_64 psci_func;  /* .enable, .cpu_on, .system_off, … */
 | method | DT `method` = `smc` \| `hvc`，据此选桩 |
 | compatible | 查找精确 `"arm,psci"`（NUL list **逐条全等**；常与 `arm,psci-0.2` 并存于同一 list） |
 | FID | **硬编码** `#define`；只检查属性**名**是否存在，不读单元格 id |
-| 半初始化状态 | 按 `migrate` → `cpu_on` → `cpu_off` → `cpu_suspend` 顺序设门闩，缺任一属性名时提前 return 且不清 `enable`；此时可能已 `enable=true` 且绑定了 `system_off`，但 `cpu_on` 仍为 NULL |
+| 门闩 | 按 `migrate` → `cpu_on` → `cpu_off` → `cpu_suspend` 顺序；任一门失败 → 统一 `init failed` + `enable=false`；全部通过后才 `enable=true` |
 | 绑定数量 | 正常路径也只绑 22 个指针中的 7 个，其余 15 个恒为 NULL |
-| smp 缺口 | **不**查 `psci_func.enable` 再调 `cpu_on`；`cpu_on` 失败的 `continue` 不推进设备树节点，同核无限重试（`28-SMP启动与处理器拓扑.md` §6.5） |
+| 缺口 | 枚举侧忽略 `property_read_string` 返回码（已有 `method_str=NULL` 守卫） |
 
 ### 7.3 热路径包装
 
@@ -233,7 +227,7 @@ u32 psci_version(void);
 
 `target_cpu` = MPIDR affinity（cpu `@reg`）；`context_id` = 稠密逻辑 id。包装层最多传 3 个参数（`x4` 及以上从不使用）；`psci_system_off` / `psci_system_reset` 返回 `void`。
 
-两处源码现状值得留意：`psci.h` 还声明了 13 个 `*_32` 原型函数（`psci_cpu_on_32` 等），**全仓库没有任何实现**——头文件注释自陈「虽想 32 位版本大概不会用，仍记录下来」，一旦有人调用就是链接错误；`psci.c` 里的 `static int psci_call_type` 只写不读，`psci_version` / `psci_cpu_off` 返回变量上的预初始化值（`-psci_not_support` / `-psci_denied`）也会被立即覆写，均为死代码。
+现行路径走 64 位包装（`psci_*_64` / 共用 FID）。`psci.h` 另保留 32 位 FID 与原型声明（头文件注释：记录完整面，现行不实现）；`psci_call_type` 在 init 里记下 SMC/HVC，调度实际经 `psci_call_func`。
 
 ### 7.4 Arch 电源终点
 
@@ -256,21 +250,22 @@ static inline void arch_reset(void);     /* 空；reboot 未接入 */
 
 ## 9. 测试
 
-无专门的 PSCI 测例，靠间接链路覆盖：`modules/test/test.c` 在测例收尾处调 `rendezvos_request_poweroff()`。因此 QEMU virt（开 SMP）跑完测例后**正常退出**，即同时证明了 `psci_init` 选桩绑表、`cpu_on` 逐颗启核、powerd 收 kmsg、`kernel_halt` 落到 `SYSTEM_OFF` 的整条链路可用。反向的失败形态有辨识度：init 门闩不过打属性名错误、启核错误路径刷 `psci start ap %d fail`、`CPU_STATE` 忙等卡死则表现为无任何新输出的挂起。
+无专门的 PSCI 测例，靠间接链路覆盖：`modules/test/test.c` 在测例收尾处调 `rendezvos_request_poweroff()`。因此 QEMU virt（开 SMP）跑完测例后**正常退出**，即同时证明了 `psci_init` 选桩绑表、`cpu_on` 逐颗启核、powerd 收 kmsg、`kernel_halt` 落到 `SYSTEM_OFF` 的整条链路可用。反向的失败形态有辨识度：init 门闩不过打统一的 `[ PSCI ] init failed`、启核错误路径刷 `psci start ap %d fail`、`CPU_STATE` 忙等卡死则表现为无任何新输出的挂起。
 
 ---
 
 ## 10. 限制与后续
 
-- **机制层面**：DT 只查属性名存在性、不读 function id，若 DT 布局不同可能停在半初始化状态（`enable=true` 但 `cpu_on` 为空）；只接入 `cpu_on` / `system_off` 两个业务点，`cpu_off` / `cpu_suspend` 等 idle 与热插拔能力有表无调用；`arch_reset` / reboot 空。
-- **缺防护**：`smp.c` 不查 `enable` 即调 `cpu_on`；`arch_shutdown` 不查 `enable` 即调 `system_off`，init 失败时 panic / halt 收尾踩空指针；`property_read_string` 返回码被忽略，`method_str` 可能未初始化即入 `strcmp_s`。
-- **启核错误路径（最重）**：三条错误 `continue` 均不推进设备树节点，同一节点无限重试且 `NR_CPU` 无界增长（§6.3、`28-SMP启动与处理器拓扑.md` §6.5）；成功路径等待 `CPU_STATE` 无超时，与 x86_64 的十秒放弃不对称。
-- **死代码 / 拼写**：22 个函数指针只绑 7 个；13 个 `*_32` 原型声明无实现（调用即链接错误）；`psci_call_type` 只写不读；`psci_internel_failure` 拼写以源码为准。
+- **机制层面**：DT 只查属性名存在性、不读 function id；门闩失败则 `enable=false`。只接入 `cpu_on` / `system_off` 两个业务点，`cpu_off` / `cpu_suspend` 等 idle 与热插拔能力有表无调用；`arch_reset` / reboot 空。
+- **缺防护**：枚举侧仍忽略 `property_read_string` 返回码，但有 `method_str=NULL` 守卫。
+- **启核**：枚举/唤醒已拆开；`smp.c` 查 `enable`/`cpu_on` 后才唤醒；`cpu_on` 失败或约十秒超时保留 logical id（见 `28` §6.5）。
+- **拼写**：`psci_internel_failure` 以源码为准（`internel`）。
 - **powerd 边界**：关机 IPC 协议细节见 `40-错误码与panic.md` 与 kmsg 篇（`21-kmsg与TLV序列化.md`）。
 
 ---
 
 ## 11. 变更记录
+- 2026-11-24：对齐稠密 map + 平台期枚举 + 唤醒约十秒超时；撤销「同节点无限重试 / 无超时」旧述（§3/§6.3/§7/§10）；回链 `28`。
 - 2026-11-19：底子重评批次——§7 opener。事实沿用 11-15（含 SYSTEM_OFF_2 常量不符记档）。
 - 2026-11-15：Maintainer 复审前可读性通读（篇章架构 / 篇章引用 / 词句）。事实修正三处：① §7.4 错误码枚举实为 **0..9** 共 10 项（`psci_succ` 至 `psci_invalid_address`），原「取值 0..8」不实；② §3 缺口一「启动 / 拓扑篇已警告」归属不实——平台启动篇（`05-平台启动-aarch64.md`）未涉及此缺口，SMP 篇 §6.5 警告的对象是失败路径（缺口二），改为径指缺口二与 `28-SMP启动与处理器拓扑.md` §6.5；③ §6.2 补注 `psci_32_system_off_2_func_id` 仓库值 `0x84000015` 与规范表 `0x84000017` 不符。引用四处：篇首三个全文件名缩为 DTB 篇（`36-DTB与设备树-aarch64.md`）/ SMP 篇（`28-SMP启动与处理器拓扑.md`）/ kmsg 篇（`21-kmsg与TLV序列化.md`）与 `40-错误码与panic.md`；「拓扑篇」×3 统一为 SMP 篇（`28-SMP启动与处理器拓扑.md`）；§5 表「细节见 40」补反引号；§6.3 图内「缺口①／②」与 §3「缺口一／二／三」编号冲突，两处同属缺口二，按 §3 口径统一。词句六处：§1.1「子节点不能比父节点「更浅」地单独深睡」改写为「父节点要进入深睡，子节点必须先至少睡到同一深度」；§2 「不做」清单补「把」字免读成断言；§6.4 「、以及」顺接；§7 首电报体改为按四处文件列举；§7.3 / §10「约 13 个 `*_32`」改为准确值 13（实数恰 13）；§10 末条「回链」改为正式引用并加粗引导语。核实属实项：门闩顺序 migrate→cpu_on→cpu_off→cpu_suspend 与长度 8/7/8/12（含结尾 0）、22 指针仅绑 7、版本字母映射（1.0–1.3→C/D/E/F，0.2→B）、`psci_call_type` 只写不读、`psci_internel_failure` 拼写、`psci_call.S` 无栈帧、`property_read_string` 的 NULL 语义、poweroff 调用方四处（main/smp/mm_user_utils/test）、`arch_reset` 注释原文、`reboot not implemented` 打印、`CPU_OFF` 无 64-bit FID、缺门闩属性时 return 不清 `enable`。格式扫描（setext / 标题空行 / 分隔线 / 实体 / 引号）无命中。余沿 11-15 复核条目，未变。
 

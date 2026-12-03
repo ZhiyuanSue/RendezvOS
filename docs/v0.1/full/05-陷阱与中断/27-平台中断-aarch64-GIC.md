@@ -22,9 +22,9 @@ ARM 应用核（EL1）被中断时：
 1. 硬件屏蔽 DAIF 中的 I（及通常更多位），保存 SPSR / ELR，跳到 **VBAR_EL1** 上对应的 **IRQ** 槽（Current EL 或 Lower EL）；
 2. **不**携带「这是第几号外设」——要自己询问 GIC；
 3. 读 **GICC_IAR** 得到 **INTID**（及 SGI 时的 CPUID）；
-4. 软件用 INTID 分发；处理完写 **GICC_EOIR**（通常写回 IAR 原值）。
+4. 软件用 INTID 分发；需要 EOI 时写 **GICC_EOIR**（通常写回 IAR 原值；1020–1023 不写）。
 
-core 把 INTID 映成 `local_irq_id = intid + 64`。槽位分三段：**[0,64)** 留给 ESR.EC 固定陷阱；**[64,96)** 是 SGI/PPI（64+0–15、64+16–31），由每核 `init_cpu_interface` 结构性打开；**≥96** 才是 SPI 投递段。分界线即 `NR_ARCH_LOCAL_IRQ = 96`：以下查每核 `local_irq_vector` 本地分发，以上走 irq_space 全局查找（两路之别见 `25-IRQ向量分配与处理.md`）。宏名仍带 `TRAP_ID`：`AARCH64_IRQ_TO_TRAP_ID` / `AARCH64_TRAP_ID_TO_IRQ`。
+core 把 INTID 映成 `local_irq_id = intid + 64`。槽位分三段：**[0,64)** 留给 ESR.EC 固定陷阱；**[64,96)** 是 SGI/PPI（64+0–15、64+16–31），由每核 `init_cpu_interface` 结构性打开；**≥96** 才是全局投递段。分界线即 `NR_ARCH_LOCAL_IRQ = 96`：以下查每核 `local_irq_vector` 本地分发，以上走 irq_space（SPI；以及 IAR **1020–1023** 的 extra space，`IRQ_NO_ATTR`、不写 EOIR）。两路之别见 `25-IRQ向量分配与处理.md`。宏名仍带 `TRAP_ID`：`AARCH64_IRQ_TO_TRAP_ID` / `AARCH64_TRAP_ID_TO_IRQ`。
 
 GICv2 两块：**GICD（Distributor，全局一份）** 负责 SPI 配置 / 路由 / 发 SGI；**GICC（CPU Interface，每核一份）** 负责读 IAR、写 EOIR。拓扑与角色表见 §4；INTID 分段与软件映射见 §6.1；四态与 EOI 模式见 §5.2。
 
@@ -305,7 +305,7 @@ inactive  ──到达──►  pending  ──读 IAR──►  active
    ```
    状态从 pending 变成 active（或 active and pending）。本仓库的 `union irq_source` 与 `TRAP_SET_CPU` 就是按这张布局打包的。
 2. **电平触发**时：设备没把线拉下来，pending 会马上再立起来——ISR 里通常还要处理设备寄存器，不能指望「只读一次 IAR」就让线安静。边沿则一枪一次，除非再来边沿。
-3. 读 IAR 也可能直接得到 **1023（spurious）**：PMR 已抬高、1-N 模型里其他核已取走、或者此刻没有可交的中断。spurious **不必写 EOIR**，更不能将 1023 当作设备号分发。**当前实现尚未在 `get_curr_el_trap_info` 里专门识别 1023**：1023+64=1087 会落进全局查找区间，`arch_irq_entry_from_local` 因 INTID > 1019 返回 NULL，最终 `trap_handler` 找不到 handler 而 `Unhandled trap` panic——属缺口。
+3. 读 IAR 也可能得到 **1020–1022（特殊）** 或 **1023（spurious）**：都不算设备 SPI，**不必写 EOIR**。平台 `arch_irq_spaces_register` 把这段 INTID 挂进 extra irq_space（每核副本、空 ISR、`IRQ_NO_ATTR`），`trap_handler` 因 attr 不写 EOIR。
 4. ISR 结束写 **GICC_EOIR**：应写回与 IAR **相同**的 INTID（SGI 还要同一 CPUID）。合并 EOI 模式下这一下同时做 priority drop 和 deactivate。
 5. **GICC_DIR**：仅分离模式。写 DIR 的顺序必须与读 IAR **相反**（栈式），才能对上「最近一次 ack 的那条」。本实现 **不用 DIR**。
 
@@ -391,7 +391,7 @@ GICv2 最多按 8 个 core 来理解 SGI 的 CPUID 字段；同一 SGI 号可以
 
 ### 6.3 `compatible`（`gic_probe` 表）
 
-`gic.c` 按表依次 `dev_node_find_by_compatible`：**先**常见 GICv2（`arm,cortex-a15-gic` / `a7` / `a9` / `gic-400` / `arm11mp-gic`），**再** `arm,gic-v3`（识别但 `gic_v3_bind` 返回失败——v0.1 无真驱动）。匹配失败 → `-E_REND_NOFOUND`；匹配到未实现版本 → `-E_RENDEZVOS`。`arch_start_platform` 检查返回值。
+`gic.c` 按表依次 `dev_node_find_by_compatible`：**先**常见 GICv2（`arm,cortex-a15-gic` / `a7` / `a9` / `gic-400` / `arm11mp-gic`），**再** `arm,gic-v3`（识别但 `gic_v3_bind` 返回失败——v0.1 无真驱动）。**bind 失败则清 `gic` 并继续下一表项**；全部失败 → `-E_REND_NOFOUND`。`arch_start_platform` 检查返回值。
 
 ---
 
@@ -403,10 +403,12 @@ GICv2 最多按 8 个 core 来理解 SGI 的 CPUID 字段；同一 SGI 号可以
 | `gic_v2.c` / `.h` | MMIO、`gic_v2_bind`、dist / CPU IF、`enable_spi`（ITARGETSR） |
 | `gic_v3.c` / `.h` | 未实现：匹配后返回失败 |
 | `arch/.../trap/trap.c` | IAR → `local_irq_id`；`arch_local_eoi`；`arch_irq_local_pending` → `gic.intid_is_pending` |
-| `arch/.../trap/irq_space_gic_spi.c` | SPI space；`enable`/`disable` → `gic.enable_spi`/`disable_spi`；公式 `from_local` |
+| `arch/.../trap/irq_space.c` | INTID 范围表；`arch_irq_spaces_register` / `arch_irq_entry_from_local` |
+| `arch/.../trap/irq_space_gic_spi.c` | SPI space；`enable`/`disable` → `gic.enable_spi`/`disable_spi` |
+| `arch/.../trap/irq_space_gic_extra.c` | IAR 1020–1023 extra space |
 | `generic_time.c` | arch timer（CNTP_*）+ 消费 PPI 线 |
 | `arch_smp_ipi` | SGI0 |
-| `start_arch.c` | 平台一次：`gic_probe` → `init_distributor` → 以 `nr_spi` 注册 SPI space；每核编排见 §8.2 |
+| `start_arch.c` | 平台一次：`gic_probe` → `init_distributor` → `arch_irq_spaces_register`；每核编排见 §8.2 |
 
 ---
 
@@ -437,7 +439,7 @@ x86 是先配控制器再 `sti`；aarch64 **先开 IRQ 再配 GICC**——启动
   → 读 GICC_IAR → INTID[+CPUID]
   → trap_info = TRAP_SET_CPU(INTID+64, CPUID)   // SGI EOI 需要 CPUID
   → trap_handler → ISR
-  → arch_local_eoi → 还原后写 GICC_EOIR
+  → 若 attr 含 NEED_EOI：arch_local_eoi → 还原后写 GICC_EOIR
   → 用户来源则 schedule → eret
 ```
 
@@ -464,7 +466,7 @@ Generic timer 在 EL1 编程 **CNTP_***（non-secure physical）；到期拉高 
 | BSP 平台一次 | DTB 就绪后 **`gic_probe()`**，再 **`gic.init_distributor`**（另有 `psci_init`，见 `39-PSCI与处理器电源-aarch64.md`） |
 | 每核 | **`init_interrupt`**（VBAR + **已 enable IRQ**）之后 **`gic.init_cpu_interface`**，再 `smp_ipi_init`、`rendezvos_time_init` |
 | 设备 SPI | `irq_global_alloc` → `register_irq_handler` → **`irq_enable`**（内部 `gic.enable_spi`） |
-| IRQ 运行时 | VBAR 入口读 `read_irq_num`(IAR)，得 `local_irq_id=intid+64`，调 handler，最后 **`eoi`(EOIR)** |
+| IRQ 运行时 | VBAR 入口读 `read_irq_num`(IAR)，得 `local_irq_id=intid+64`，调 handler；attr 含 `NEED_EOI` 时 **`eoi`(EOIR)** |
 
 与 x86 相反：本平台 **先开 IRQ 再配 GICC**（启动窗口，见 §8.2）。
 
@@ -507,14 +509,14 @@ bool gic.intid_is_pending(u32 intid);
 |------|------|
 | `gic_probe` | 见 §6.3；bind 成功即整表可用。 |
 | `init_distributor` | 只配 **SPI**：edge、`set_priority`、**全 mask**；开 GICD Group0（不再空转 affinity(0)）。 |
-| `init_cpu_interface` | **unmask 全部 SGI+PPI**；`set_priority`；PMR=`0xff`、BPR=`0x3`；开 GICC Group1。 |
+| `init_cpu_interface` | **unmask 全部 SGI+PPI**；`set_priority`；PMR=`0xff`、BPR=`0x3`；写 `GICC_CTLR=Group1 enable`（其余位含 `EOImodeNS` 为 0 → 合并 EOI）。 |
 | `enable_spi` | 收便携 `enum irq_trigger`（`trap_common.h`）；驱动内译成 ICFGR 位（`GIC_V2_GICD_*_TRIGGER`）+ 按 `cpu_id` 写 ITARGETSR + unmask。`cpu_id`≥8 或越界 → `-E_IN_PARAM`。 |
 | `disable_spi` | mask SPI（写 ICENABLER + isb；反向的 unmask 写 ISENABLER **不带** isb——掩码有屏障、解除没有，两处不对称是现状）。 |
 | `set_priority` | 写 INTID 优先级（数值越小越高）；与 enable 正交。读-改-写只动本条的 8 位字段，但**无锁**：同字 4 条并发修改可能互相覆盖（见 §4.1）。 |
 | `send_sgi` | GICv2 写 SGIR；参数仍为 v2 字段（软 IPI 用 SGI **0**，见 `30-软IPI机制.md`）。 |
 | `read_irq_num` / `eoi` | IAR / EOIR。 |
 | `intid_is_pending` | 供 `arch_irq_local_pending`：mask 后是否仍可能进 handler。GICv2：Active；仍 enable 时才看 Pending（已 mask 的 ISPENDR 不空转）。见 `25-IRQ向量分配与处理.md` §1.7。 |
-| `nr_spi` | 返回**固定 988**（1019−32+1），**不**读 TYPER；`start_arch` 用它注册 SPI space。而 `init_distributor` 只按 TYPER 编程——小板上未编程的高位 SPI 保持复位 mask 状态，只是白占了 space 表项，不会被投递。 |
+| `nr_spi` | 返回 `init_distributor` 按 **TYPER** 算出的 SPI 数（上限 `GIC_NR_SPI_DEFAULT`）；SPI space 按此长度申请。须在 `init_distributor` 之后调用。 |
 
 ### 9.4 驱动 checklist（SPI）
 
@@ -541,12 +543,9 @@ bool gic.intid_is_pending(u32 intid);
 
 - GICv3 / ITS / MSI 无（DT 能认出 `arm,gic-v3` 并失败返回）。将来 aarch64 的 MSI 要走 ITS → LPI（又一段独立的 INTID 区间），届时「先 mask、再排空本地 pending 才 free」的规则同样适用（见 `trap.h` migrate 保护注释与 `25-IRQ向量分配与处理.md`）。
 - 开中断早于 CPU IF（当前窗口内无中断源，属侥幸而非设计，见 §8.2）。
-- **未识别 IAR=1023 spurious**：1023+64=1087 落进全局查找区间，`arch_irq_entry_from_local` 返回 NULL，最终 `Unhandled trap` panic。
 - ~~旧掩码装不下共享外设表外编号上界~~ — **已修复**（2026-10-05）：`trap_info` 里编号扩到 11 位（最大 2047），CPU 号字段上移。硬件侧 `irq_source` 布局不变。
 - Timer INTID：**不**写死；`arch_get_timer_irq_num` 读 DTB ns-phys（virt 上常为 30）。
 - SPI 默认全 mask；priority 已改为读-改-写（写 0 有效），但同字 4 条共用、无锁，跨核并发修改会互相覆盖（见 §4.1 / §9.3）。
-- 合并 EOI 依赖 `GICC_CTLR.EOImode` 的**复位默认值 0**——驱动从未显式写该位（代码注释里留有 TODO），换一块复位值不同的实现就会走错模式。
-- `nr_spi` 固定 988，与 TYPER 无关（space 表数与硬件编程数不一致，见 §9.3）。
 - Group0 / Group1 命名在无 Security 时退化。
 - `send_sgi` 的 `target_mode` / `target_list` 按绑定驱动编码；当前为 GICv2 SGIR 字段（软 IPI 用 SGI0）。
 
@@ -554,6 +553,8 @@ bool gic.intid_is_pending(u32 intid);
 
 ## 13. 变更记录
 
+- 2026-11-30：`gic_probe` bind 失败改 `continue`；`nr_spi` 对齐 TYPER；`GICC_CTLR` 只写 Group1 enable（注释说明 EOImodeNS 随之为 0）。
+- 2026-11-29：IAR 1020–1023 走 extra irq_space（`IRQ_NO_ATTR`）；平台 `arch_irq_spaces_register`。
 - 2026-11-19：底子首评批次——篇首缩号；§9 opener；修复 §9.4/§10 之间损坏的 `\1\n## 10` 行。事实沿用 11-14/11-15 核验（`intid+64` / SGI0 对照 `AARCH64_IRQ_OFFSET`）。
 - 2026-11-15：Maintainer 复审前可读性通读。引言「软 IPI 见 SMP 篇」改正为软 IPI 篇（`30-软IPI机制.md`）（与本篇 §4.3/§9 一致）；§5.1 「TPR 类似门槛全开」电报体易误读成往 TPR 写值，改写为「PMR=`0xff`（即 x86 TPR 在 GIC 上的对应寄存器）全开」；§6 前补 `---` 分隔、§9/§10 间双空行归一。事实层沿用 11-14 核验（PMR/BPR/nr_spi=988/`cpu_id`≥8 拒绝均对照 `gic_v2.c` 复核），未再改动。
 - 2026-11-14：对照代码逐条修正与补充——§4.1 / §9.3 / §12 `set_priority` 澄清为无锁读-改-写（旧「`|=`、写 0 no-op」说法已过时）；§1 / §6.1 补本地槽布局（[0,64) EC、[64,96) SGI/PPI、`NR_ARCH_LOCAL_IRQ`=96，IPI/timer 走本地分发、无需 alloc）；§5.2 / §12 IAR=1023 后果精确化（进全局查找 → `arch_irq_entry_from_local` NULL → `Unhandled trap` panic）；§9.3 / §12 补 `nr_spi` 固定 988 与 TYPER 不符、EOImode 依赖复位默认、unmask 无 isb / mask 有 isb；§8.2 补启动窗口无害论证；§4.3 补自目标（SGI）发送与 SGI pending 互引（修正失效的 §1.2 引用）；§13 变更记录归位。

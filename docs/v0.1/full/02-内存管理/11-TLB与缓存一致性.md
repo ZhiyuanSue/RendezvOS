@@ -4,7 +4,7 @@ v0.1 · 2026-09-25
 
 本篇覆盖：`include/rendezvos/mm/tlb_cpu_mask.h`、`include/arch/x86_64/sync/tlb.h`、`include/arch/aarch64/sync/tlb.h`、`arch/x86_64/mm/arch_smp_tlb_flush.c`；以及 `schedule` / `map_handler` 里和它们的交界。软 IPI 的握手细节见软 IPI 篇（`30-软IPI机制.md`）与 TLB shootdown 篇（`32-TLB_shootdown与跨核一致性.md`）——本篇不把那一套再抄一遍。
 
-关于标题里的「缓存」：aarch64 的 `sync/cache.h` 目前是空的，树里也没有对称的 x86 `cache.h`。本篇**没有**通用 dcache/icache 维护 API；设备 / DMA 路径另写一篇。这里说的「一致性」，主要指 **CPU 侧页表翻译（TLB）** 在改完 PTE、换了地址空间之后还对不对得上。
+关于标题里的「缓存」：本篇**没有**通用 dcache/icache 维护 API（aarch64 `sync/cache.h` 留空占位）设备 / DMA 路径另写一篇。这里说的「一致性」，主要指 **CPU 侧页表翻译（TLB）** 在改完 PTE、换了地址空间之后还对不对得上。
 
 何时在 `map` / `unmap` 里调哪一类 invalidate，页表篇（`07-虚拟地址空间与页表.md`）§6.2 已经锁定过；本篇讲清楚 mask 是什么意思、跨核怎么发出去、和调度怎么衔接，以及各 ISA 的硬件指令分别对应什么。
 
@@ -147,7 +147,7 @@ AArch64 用 **`TLBI`** 系列指令做 TLB 维护，参数里常带 ASID 与页�
 
 ### 6.3 附录：内存类型与 cache 维护（尚无通用 API）
 
-树内 **没有** 可移植 `dcache_clean` / `icache_invalidate` 族（aarch64 `sync/cache.h` 为空）。设备 / DMA / 自修改代码接进来之前，先把硬件名词记在这里，免得和 TLB 混为一谈。
+树内 **没有** 可移植 `dcache_clean` / `icache_invalidate` 族。设备 / DMA / 自修改代码接进来之前，先把硬件名词记在这里，免得和 TLB 混为一谈。
 
 #### 6.3.1 x86 内存类型与 PAT
 
@@ -256,7 +256,7 @@ ARM 屏障按 **共享域** × **访问类型** 两维取参数。共享域四�
 
 `DC ZVA` 常用于大块用户清零（`memset(p, 0, big)`）：先确认 `DCZID_EL0.DZP==0`，再按块大小（`BS` 算出）逐块清零，比按字节写快得多。core 目前没有这条路径——`map_handler_zero_page` 走普通 `memset`；记在这里，供以后做 zero-on-fault 优化时参考。
 
-改可执行页、加载固件 blob、将来 DMA 缓冲与 CPU 共享时，都需要「先 DC clean 到 PoC / PoU，再 IC invalidate」一类序列——等接进业务路径时再写进 `sync/cache.h`，本篇不假装已经有实现。
+改可执行页、加载固件 blob、将来 DMA 缓冲与 CPU 共享时，都需要「先 DC clean 到 PoC / PoU，再 IC invalidate」一类序列——业务路径接入时再落到 `sync/cache.h`。
 
 ---
 
@@ -338,7 +338,6 @@ void arch_smp_flush_tlb_init(void);
 
 ## 10. 限制与后续
 
-- cache 头文件为空。
 - x86 内核 `*_all_core` 是否真广播：以源码为准。
 - 与 `32-TLB_shootdown与跨核一致性.md` 的分工：本篇讲策略、mask 与硬件对照；那篇写 IPI 握手细节。
 - x86 启用 PCID 后，本地 / 远程失效语义会变——属于远期，见 ASID 篇。

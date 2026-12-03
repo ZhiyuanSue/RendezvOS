@@ -255,11 +255,11 @@ x2APIC 把 xAPIC 的 4 KiB MMIO 窗口整体搬到 MSR 空间，索引 = `0x800 
 
 其余位：Focus Processor Checking（bit 9）；**bit 12** 控制写 EOI 时要不要向 I/O APIC **广播**（电平触发、且 VERSION 允许禁用时才有意义）。默认允许广播；本仓库另对设备向量写 IOAPIC EOI 寄存器（若存在），bit 12 尚未特意关掉。
 
-本仓库：`software_enable_APIC()` 置 enable，并把 spurious 写成 **`ARCH_IRQ_ID_SPURIOUS`（0x27）**。
+本仓库：`software_enable_APIC()` **先**对本核挂空 ISR（`ARCH_IRQ_ID_SPURIOUS` / `0x27`，`IRQ_NO_ATTR`，不写 EOI），再置 SVR enable 并把 spurious 写成该向量。落在本核表内固定槽，**不**另开 irq_space（对比 aarch64 IAR 1020–1023 的 extra space）。
 
 **时序陷阱：** SVR 软件使能 **不在** `init_irq` 末尾，而在 **`arch_init_timer` 路径**上才调用。开中断（`sti`）与真正「APIC 开始工作」之间可能有窗口——读启动日志时不要假设 `init_irq` 完就能收 timer。
 
-**Spurious 无 handler**：向量为 `ARCH_IRQ_ID_SPURIOUS`（`0x27`）；若误入且未挂 handler，则 `trap_handler` 走 unknown 并 panic。正常不应频繁 spurious。软件抬高 TPR、把刚到的中断 mask 掉时，硬件就可能改投这条 spurious 向量——和 GIC 读 IAR 得到 1023 是同一类「来了但此刻不该进 ISR」的出口。
+**Spurious：** 正常不应频繁。软件抬高 TPR、把刚到的中断 mask 掉时，硬件就可能改投这条向量——和 GIC 读 IAR 得到 1023 是同一类「来了但此刻不该进 ISR」的出口；空 ISR 吃掉即可。
 
 ### 5.3 LVT — 本地向量表（SDM：Local Vector Table）
 
@@ -359,7 +359,7 @@ TPR 同样拆成 class / sub-class。规则大意是：只有 **class 高于** �
 
 和 GIC 对比：GIC 用 `IPRIORITYR` **单独**给每条 INTID 打分；x86 APIC **没有**那张表——换向量号就等于换优先级。这也是为什么软 IPI 选 `0x30`、timer 选 `0x20`：既要避开 0–31 异常区，又要落在「足够高、彼此可区分」的 class 上。
 
-本仓库 `reset_APIC` 把 **TPR=0**：门槛放到底，尽量都收。调试 API（`lapic_get_vec`）可读 ISR / IRR / TMR 的 0–255 位；对只读寄存器做 set/clear 可能无效，且 `lapic_set_vec` / `lapic_clear_vec` 只允许 **0–127 位**（越界直接拒绝，与读侧不对称）——已知缺口。
+本仓库 `reset_APIC` 把 **TPR=0**：门槛放到底，尽量都收。调试 API（`lapic_get_vec` / `lapic_set_vec` / `lapic_clear_vec`）覆盖 ISR / IRR / TMR 的 **0–255** 位；对只读寄存器做 set/clear 可能无效。
 
 ### 5.6 IRR / ISR / TMR / EOI（一条中断怎么进 CPU、怎么结束）
 
@@ -469,10 +469,10 @@ rendezvos_time_init()
 | 条件 | 动作 |
 |------|------|
 | CPUID APIC + x2APIC | `x2APIC_IRQ`：先 `disable_PIC`，再 `enable_x2APIC`，然后 `reset_APIC` |
-| 仅 APIC | **先** 置 `arch_irq_type=xAPIC_IRQ` 并 `disable_PIC`；有 MADT 则基址须 **`== 0xFEE00000`**（无表跳过核对），再 map LAPIC、enable、LDR，最后 `reset_APIC` |
+| 仅 APIC | 先置 `arch_irq_type=xAPIC_IRQ`；核对 MADT 基址（有表则须 **`== 0xFEE00000`**）并 `map_LAPIC`；成功后再 `disable_PIC`，再 enable、LDR、`reset_APIC` |
 | 无 APIC | `PIC_IRQ`：`init_PIC()` |
 
-有 MADT 且地址非 FEE00000，或 `map_LAPIC` 失败：xAPIC 路径 **直接 return**——此时 **`arch_irq_type` 已是 `xAPIC_IRQ`、PIC 已 mask，无 PIC 回退**（半初始化缺口；Doxygen 已写）。**不**跟 override 重映射。
+有 MADT 且地址非 FEE00000，或 `map_LAPIC` 失败：把 type 收回 `NO_IRQ` 后 return——**尚未** `disable_PIC`。**不**跟 override 重映射。
 
 ### 8.3 一条 timer 中断的端到端
 
@@ -516,8 +516,8 @@ void init_irq(void);
 
 | 接口 | 说明 |
 |------|------|
-| `init_irq` | 一次选型 + 使能/reset。**不**调 `software_enable_APIC`。xAPIC：先置 type + `disable_PIC`；有 MADT 且基址 ≠ `0xFEE00000`、或 map 失败则 return——**无 PIC 回退**。 |
-| `arch_irq_type` | 之后只读；驱动 `APIC_RD/WR_REG` 与 EOI 分支。半失败路径也可能已是 `xAPIC_IRQ`。 |
+| `init_irq` | 一次选型 + 使能/reset。**不**调 `software_enable_APIC`。xAPIC：先置 type，再核对/map；成功才 `disable_PIC`；失败收回 type=`NO_IRQ`。 |
+| `arch_irq_type` | 之后只读；驱动 `APIC_RD/WR_REG` 与 EOI 分支。 |
 
 ### 9.3 8259 PIC
 
@@ -552,7 +552,7 @@ void APIC_send_IPI(u8 dest, u32 dest_sh, u32 trig, u32 level,
 |------|------|
 | `map_LAPIC` | 仅 xAPIC：把 `0xFEE00000` 映成 UNCACHED 内核映射。 |
 | `reset_APIC` | mask Timer/LINT0/LINT1，PERF 投递为 NMI，TPR=0。 |
-| `software_enable_APIC` | SVR：`SW_ENABLE` + spurious=`0x27`。在 **timer init** 路径调用。 |
+| `software_enable_APIC` | 本核挂空 spurious ISR，再 SVR：`SW_ENABLE` + spurious=`0x27`。在 **timer init** 路径调用。 |
 | `APIC_EOI` | EOI 寄存器写 0（不带向量）。 |
 | `APIC_send_IPI` | xAPIC：**先 HIGH 后 LOW**；x2APIC：一次 MSR。软 IPI 向量=`0x30`。`dest` 参数为 **u8**（ICR[63:56]）；x2APIC 32-bit dest 的 [55:32] 保持 0。 |
 
@@ -739,11 +739,8 @@ Linux 在 `arch/x86/kernel/apic/io_apic.c` 用 `ioapics[]` 记每颗实例的引
 
 - **IOAPIC RTE/mask/EOI 与 `irq_enable` 已接**；仍无 ISO / MSI / 设备接线，故尚无规范 PCI IRQ（§9.6 / §9.6.8）。
 - **要求 Version ≥ `0x20`**（有定向 EOI）；`0x11` 等旧片 `ioapic_init` 直接失败。电平/边沿 IRR quirk 仅文档记录，无 `ack_ioapic_quirk_irq`（§9.6.4.1）。
-- **xAPIC MADT/map 失败半初始化**：`arch_irq_type` 已 xAPIC、PIC 已 disable，无回退。
-- **x2APIC ICR** 定向目的地可疑（`dest_field` 仅 u8，写入 [63:56]；[55:32] 恒 0）。
-- Spurious 无 handler。
-- 从片 `enable_PIC_IRQ` 不补 unmask 主 IRQ2（init 时主 IMR=`0xFB` 已放开 cascade）。
-- ISR / IRR 调试 API 可能对 RO 寄存器无效；`lapic_set_vec` / `lapic_clear_vec` 仅允许 0–127 位（读侧 `lapic_get_vec` 可到 0–255，两侧不对称）。
+- **x2APIC ICR** 定向目的地仍仅 `u8`（写入 [63:56]；[55:32] 恒 0）。
+- ISR / IRR 调试 API 对 RO 寄存器做 set/clear 可能无效。
 - HPET 校准未接入。
 
 ---

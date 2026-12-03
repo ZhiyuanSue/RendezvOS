@@ -508,11 +508,11 @@ void arch_register_fixed_trap(enum trap_class trap_class,
 | 要点 | 行为（对照 `arch/*/trap/trap.c`） |
 |------|----------------------------------|
 | 非法 class | `>= TRAP_CLASS_UNKNOWN` 则直接 return |
-| 表项 | 写入 per-arch `fixed_trap_handlers[class]` / `fixed_trap_attrs[class]` |
+| 表项 | 写入 per-arch `fixed_trap_handlers[class]` |
 | 反向扫描 | x86：`[0, TRAP_ARCH_USED)`；aarch64：EC `[0, 0x40)`；匹配则对各 `cpu_id` 调 `register_irq_handler(id, cpu_id, *_wrapper, attr)` |
 | wrapper | 先 `arch_populate_trap_info`，再以 `(struct trap_info *)&info` 调表项 handler；**表项为 NULL 时静默返回**——槽位已被 wrapper 占住，`trap_handler` 不会见空 handler 而 panic，忘注册 fixed handler 的表现是「trap 被悄悄吞掉」 |
 | 陷阱 | x86 上 `TRAP_CLASS_IRQ` 几乎只绑 **NMI(2)**，不绑 ≥32 设备向量 |
-| attrs | `fixed_trap_attrs[]` 今日只写不读（死存储）；attr 仍传给 `register_irq_handler` |
+| attrs | 入参 `irq_attr` 直接传给 `register_irq_handler` |
 
 local 可直接 register；global 须先 `irq_global_alloc`（fixed 路径落在本地区间）。
 
@@ -552,7 +552,6 @@ bool arch_int_from_kernel(struct trap_frame *tf);
 - 双入口不对称（x86 syscall 旁路）。
 - NMI 并进 IRQ class；无独立 NMI 语义。
 - aarch64 开中断早于 GIC CPU iface / syscall 注册。
-- `fixed_trap_attrs[]` 只写不读（死存储）。
 - FIQ / unexpected_trap 缺口。
 - IST 未用。
 - fixed wrapper 吞 trap：fixed 向量被 wrapper 占据，表项未注册时 trap 被静默丢弃（不 panic，见 §7.3）。**带用户人格时必须先注册真实 PAGE_FAULT handler（§3.1）**，不能把「静默吞」当成可接受的产品行为。

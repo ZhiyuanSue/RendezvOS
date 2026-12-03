@@ -46,8 +46,7 @@ ELF 模块做三件事：校验文件头、按 class 读字段、（可选）打
 - 类型与常量：`elf_common.h`（magic、`ET_*`、`EM_*`、`PT_*`、`SHT_*`…）；`Elf32_*` / `Elf64_*` 在分头。
 - `check_elf_header`：**只**查 `EI_MAG0..3` 与 `EI_VERSION`；不查 class、endian、machine、phentsize。
 - 遍历宏假定调用方已确认 class，且 ph/sh 表落在可读缓冲内。宏的步进量是 `sizeof(Elf64_Phdr)`（56）/ `sizeof(Elf32_Phdr)`（32），**不是**文件自述的 `e_phentsize` / `e_shentsize`——loader 的越界检查用的却是文件自述值，二者只有镜像守规矩时才一致。
-- `elf64_hash`：SysV 哈希算法有实现，**头文件未导出、运行路径未用**——近似死代码。
-- `get_section_header_ptr_by_index_32/64` 宏展开引用 `ELF32_FIRST_SH_ADDR` / `ELF64_FIRST_SH_ADDR`，这两个宏**全仓库没有任何定义**——当前无人调用所以不炸，谁用谁编译报错（记档）。
+- `elf64_hash`：SysV 哈希有实现，头文件未导出；现行加载路径不用。
 
 ### 4.1 ELF 文件头布局（Ehdr）
 
@@ -249,7 +248,7 @@ for_each_program_header_32/64(elf_header_ptr) { /* phdr_ptr */ }
 for_each_section_header_32/64(elf_header_ptr) { /* shdr_ptr */ }
 ```
 
-假定 class 已确认、表在可读缓冲内。正式加载路径只用 **64** 程序头宏；宏按 `sizeof(Elf64_Phdr)` / `sizeof(Elf32_Phdr)` 固定步进，不读 `e_phentsize` / `e_shentsize`。节头宏与 `get_section_header_ptr_by_index_32/64` 目前仓库内**零消费者**，且后者展开引用未定义的 `ELF32/64_FIRST_SH_ADDR`，一启用即编译报错（记档，见 §4）。
+假定 class 已确认、表在可读缓冲内。正式加载路径只用 **64** 程序头宏；宏按 `sizeof(Elf64_Phdr)` / `sizeof(Elf32_Phdr)` 固定步进，不读 `e_phentsize` / `e_shentsize`。节头宏与 `get_section_header_ptr_by_index_32/64`（经 `ELF*_FIRST_SH`）目前仓库内零消费者。
 
 ### 7.4 打印（`elf_print.h`）
 
@@ -271,15 +270,13 @@ void print_elf_machine(u16);
 
 ## 9. 测试
 
-`modules/test` 里没有 ELF 测例，覆盖全靠真实用户 ELF 的加载路径：每张镜像都走 `check_elf_header`，坏文件打 `[ERROR] bad elf file`、32 位镜像打 `[Error] Rendezvos not support elf32 file running`（`thread_loader.c` 的两处 `pr_error`）；ph 表越界则静默返回 `-E_RENDEZVOS`，无打印。加载对不对，最终落在 `gen_thread_from_elf` 能否把用户程序拉起来。失败面基本碰不到、也无运行期消费者：`elf64_hash`、节头宏与 `get_section_header_ptr_by_index_*`（未定义宏，一启用即编译报错）、DEBUG 开启且喂构造 `EI_CLASS=0xFF` 时的字符串表越界（§7.4），都得自造镜像或改构建才可能触发。
+`modules/test` 里没有 ELF 测例，覆盖全靠真实用户 ELF 的加载路径：每张镜像都走 `check_elf_header`，坏文件打 `[ERROR] bad elf file`、32 位镜像打 `[Error] Rendezvos not support elf32 file running`（`thread_loader.c` 的两处 `pr_error`）；ph 表越界则静默返回 `-E_RENDEZVOS`，无打印。加载对不对，最终落在 `gen_thread_from_elf` 能否把用户程序拉起来。失败面基本碰不到、也无运行期消费者：`elf64_hash`、节头宏与 `get_section_header_ptr_by_index_*`、DEBUG 开启且喂构造 `EI_CLASS=0xFF` 时的字符串表越界（§7.4），都得自造镜像或改构建才可能触发。
 
 ---
 
 ## 10. 限制与后续
 
 - 打印默认关闭；`print_elf_sh32/64` 为占位实现；DEBUG 开启时 class/data 字符串表存在下标越界风险（见 §7.4）。
-- `elf64_hash` 近似死代码；`get_elf_data_encode` / `get_elf_osabi` / `get_elf_abi_version`、全部节头宏同样零消费者；`elf_64.h` 的 `extern Elf64_Dyn _DYNAMIC[]` 只声明未引用（该符号惯例上由链接器为动态可执行文件提供，内核并不定义它）。
-- `get_section_header_ptr_by_index_32/64` 展开引用未定义宏，不可用（见 §4，记档）。
 - 不校验 `e_machine` / endian 与宿主一致。
 - 加载语义始终回链 14，勿在本篇扩展。
 

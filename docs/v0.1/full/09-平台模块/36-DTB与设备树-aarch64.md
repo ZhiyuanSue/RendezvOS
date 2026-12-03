@@ -2,7 +2,7 @@
 
 v0.1 · 2026-09-27
 
-本篇覆盖：`modules/dtb/*`（裁剪 libfdt、`dev_tree`、`property`、`print_property`、`of`）、以及 **`build_device_tree` 的真实落点** `arch/aarch64/boot/start_arch.c`；early raw 消费点在 `arch/aarch64/boot/boot_map.c` 与 aarch64 `pmm`，树路径消费点还在 `smp.c`、`psci.c`、`gic.c`、`time/generic_time.c`。
+本篇覆盖：`modules/dtb/*`（裁剪 libfdt、`dev_tree`、`property`、`print_property`、`of`）、以及 **`build_device_tree` / `arch_enumerate_cpus` 的真实落点** `arch/aarch64/boot/start_arch.c`；MMU-off raw 在 `boot_map.c`，MMU 后 raw memmap 在 aarch64 `pmm`；树路径消费点还在 `psci.c`、`gic.c`、`time/generic_time.c`（`boot/smp.c` 只做 PSCI 唤醒，不再读 DT）。
 
 Early map / DTB（Device Tree Blob，设备树二进制块）拷贝时序见平台启动篇（`05-平台启动-aarch64.md`）；memmap 的 `memory`+`reg` 见物理内存篇（`06-物理内存与Buddy分配器.md`）；GIC（Generic Interrupt Controller，通用中断控制器）/ PSCI（Power State Coordination Interface，电源状态协调接口）/ UART / SMP 消费者见对应专篇。本篇**不**假设 aarch64 有 PCI ECAM（Enhanced Configuration Access Mechanism，增强型配置访问机制）扫描器。
 
@@ -16,10 +16,11 @@ aarch64 **不用** ACPI 枚举板级资源；**Flattened Device Tree（FDT）** 
 
 | 层 | 何时 | 工具 | 用途 |
 |----|------|------|------|
-| **MMU-off / early raw FDT** | `boot_map`、early pmm | `raw_get_prop_from_dtb` / `fdt_*` | PL011 `reg`、`device_type=memory` 物理区 |
-| **`device_node` 树** | `arch_start_platform`（已有 `kallocator`） | `build_device_tree` + `dev_node_find_*` / `of_find_matching_node` | PSCI、GIC、`chosen/bootargs`、`cpu`、arch_timer 中断号 |
+| **MMU-off raw FDT** | `boot_map`（`init_mmu` 前） | `raw_get_prop_from_dtb` + `fdt_read_reg`（指针用 **paddr**） | PL011 `reg` |
+| **MMU 后 raw FDT** | `arch_init_pmm`（`phy_mm_init`） | 同上 API（可用高半 VA / 链接址 `property_types`） | `device_type=memory` → `m_regions` |
+| **`device_node` 树** | `arch_start_platform`（已有 `kallocator`） | `build_device_tree` + `dev_node_find_*` / `of_*`（含 `of_read_reg`） | PSCI、GIC、`chosen/bootargs`、`cpu` 枚举、arch_timer |
 
-先 raw 应急（还没有堆、不能建树），后建树供驱动 probe。两阶段**不要混用指针**：early 用的是物理 / 早期虚址上的 blob；平台阶段用的是 map 后的 `boot_dtb_header_base_addr` 与堆上的 `device_root`。
+先 raw 应急（还没有堆、不能建树），后建树供驱动 / 平台 probe。三阶段**不要混用指针**：MMU-off 用物理址上的 blob；pmm / 平台阶段用 map 后的 `boot_dtb_header_base_addr` 与堆上的 `device_root`。
 
 ### 1.1 `build_device_tree` 在哪
 
@@ -29,9 +30,9 @@ aarch64 **不用** ACPI 枚举板级资源；**Flattened Device Tree（FDT）** 
 
 ## 2. 目标与边界
 
-**提供：** `fdt_check_header`；递归建树；按 name / `device_type` / `compatible` 查找（另有 `of_find_matching_node` 表驱动匹配）；`property_read_{string,u8,u16,u32,u64}` 及数组版按固定宽度读取并逐细胞换端。注意两点易混：**`property_read_*` 完全不查类型表**——它们只是把 `data` 按声明宽度解析、每细胞 `SWAP_ENDIANNESS_*`；类型表（`property_types[]`）只服务于建树时的属性过滤与调试打印两条路径（见 §6.3）。
+**提供：** `fdt_check_header`；`fdt_get_property` / `fdt_read_reg`（按父节点 `#address-cells`/`#size-cells` 解 `reg`，名字取自 `property_types[]`）；递归建树；按 name / `device_type` / `compatible` 查找；`of_find_matching_node` / `of_set_fdt` / `of_read_reg`（树侧薄封装，decode 仍走 `fdt_read_reg`）；`property_read_{string,u8,u16,u32,u64}` 及数组版按固定宽度读取并逐细胞换端。注意：**`property_read_*` 完全不查类型表**——只是把 `data` 按声明宽度解析、每细胞 `SWAP_ENDIANNESS_*`；类型表还服务于建树过滤、调试打印，以及 **early / `fdt_read_reg` 取属性名字符串**（见 §6.2、§7.2）。
 
-**不做：** OF overlay、运行期改树、完整上游 libfdt、Linux `of_*` API（`of.c` 只有一个 `of_find_matching_node`，与 Linux 同名 API 语义无关）。
+**不做：** OF overlay、运行期改树、完整上游 libfdt、Linux 全套 `of_*`（本仓库 `of.c` 仅上述薄封装，与上游同名 API 不对齐）。
 **不做：** 规定 PCI 来源——aarch64 **无** `modules/pci` 消费路径；DT 里即便有 `pci-host-ecam-generic` 也**无人解析**。不要写「与 ECAM 并存须防冲突」这类并不存在的问题。
 
 ---
@@ -40,12 +41,12 @@ aarch64 **不用** ACPI 枚举板级资源；**Flattened Device Tree（FDT）** 
 
 | 消费者 | 查找方式 | 关键串与读法 |
 |--------|----------|--------------|
-| early UART | raw compatible | `arm,pl011`（ARM PrimeCell PL011 UART），读其 `reg`（按 2+2 cell 拆两对 u32 拼 64-bit）；raw 路径只比对属性值的**第一条**串（见 §4.3） |
-| pmm | raw `device_type` | `device_type=memory` 节点的 `reg`；MUL 模式，每条 `reg` 回调 `get_mem_prop_and_insert_region` 插入 `m_regions` |
-| PSCI | 树 + compatible | `arm,psci`（list 常另含 `arm,psci-0.2`；查找为逐条全等）；`method` 用 `strcmp` 全等定 SMC/HVC，再按 `migrate` / `cpu_on` / `cpu_off` / `cpu_suspend` 属性名决定装哪些函数指针——缺功能 ID 属性只打印并提前 `return`，`enable` 此前已置 true（记档） |
-| GIC | 树 + compatible | `gic_probe` 自带 `gic_dt_drivers[]` 表，**逐项调 `dev_node_find_by_compatible`，未用 `of_find_matching_node`**：`arm,cortex-a15/a7/a9-gic`、`arm,gic-400`、`arm,arm11mp-gic`；`arm,gic-v3` 匹配但 v0.1 的 bind 失败（见 `27-平台中断-aarch64-GIC.md`） |
+| early UART | raw compatible + 回调 | `arm,pl011`；`raw_get_prop_from_dtb`（SINGLE）命中后回调里 `fdt_read_reg`（父节点 cells）；raw 只比对 compatible **第一条**串（见 §4.3）；MMU-off 指针纪律见 §6.2 |
+| pmm | raw `device_type` + 回调 | `device_type=memory`；MUL 模式，每命中一节点回调 `get_mem_prop_and_insert_regions`，内按 index 循环 `fdt_read_reg` 插入 `m_regions`（MMU 已开） |
+| PSCI | 树 + compatible | `arm,psci`（list 常另含 `arm,psci-0.2`；查找为逐条全等）；`method` 用 `strcmp` 全等定 SMC/HVC，再按 `migrate` / `cpu_on` / `cpu_off` / `cpu_suspend` 属性名装指针——任一门失败统一 `[ PSCI ] init failed` + `enable=false`（见 PSCI 篇） |
+| GIC | 树 + compatible | `gic_probe` 自带 `gic_dt_drivers[]` 表，**逐项调 `dev_node_find_by_compatible`，未用 `of_find_matching_node`**：`arm,cortex-a15/a7/a9-gic`、`arm,gic-400`、`arm,arm11mp-gic`；`arm,gic-v3` bind 失败则继续下一表项（见 `27-平台中断-aarch64-GIC.md`）；v2 bind 用 **`of_read_reg`** 取 GICD/GICC |
 | arch_timer | 树 + `of_find_matching_node` | `arm,armv8-timer`；读 `interrupts` 属性第 **4** 个 tuple（非安全物理中断 CNTP，偏移 3×3 cell），要求 type=PPI；BSP 解析一次缓存进 `timer_irq_num`，解析失败或非 BSP 无缓存 → `kernel_panic` |
-| SMP | 树 + type | `device_type=cpu` + `reg` + `enable-method`（`strcmp_s(…, "psci", 5)`，只接受 psci，否则打印跳过该 CPU） |
+| CPU 枚举 | 树 + type（`arch_enumerate_cpus`） | `device_type=cpu` + **`of_read_reg`** 读 `reg` + `enable-method`（`strcmp_s(…, "psci", 5)`）；填 `cpu_hw_map` / `NR_CPU`（在 `start_arch.c`，**非** `smp.c`） |
 | cmdline | 树 + name | `dev_node_find_by_name` 找 `chosen` 后**手写遍历属性链表**找 `bootargs`（未走 `dev_node_find_property`） |
 
 典型形态：`dev_node_find_by_compatible(NULL, "…")`（`NULL` 表示从 `device_root` 起），再 `dev_node_find_property(node, name, n)`，然后读 `reg` / `method`。`n` 是内部 `strcmp_s` 的比对上限（最多比 `n` 个字符、遇 `str1` 的 `\0` 提前停）：调用点惯例传 `strlen+1`（含终止符，等价全等），如 `"method"` 配 7、`"cpu_on"` 配 7；`generic_time.c` 传裸 `strlen` 也可——两侧同长度相等时恰好都截在同一位置。
@@ -102,7 +103,7 @@ magic `0xd00dfeed`（读作 "d00d feed" / "dude feed"）是 FDT 唯一标识，`
 
 #### 4.1.2 memory reservation block
 
-`off_mem_rsvmap` 指向一组 `{u64 address; u64 size}` 条目，描述「固件保留、OS 不可分配」的物理区（如 secure 世界内存、firmware runtime）。条目以全 0 的 16 字节结尾。本仓库**不**消费这一块——memmap 只看 structure block 里的 `device_type=memory` 节点；保留区若与 `memory` 节点重叠，理论上应优先 reserve，当前实现未做，属于已知简化（见 §10）。
+`off_mem_rsvmap` 指向一组 `{u64 address; u64 size}` 条目，描述「固件保留、OS 不可分配」的物理区（如 secure 世界内存、firmware runtime）。条目以全 0 的 16 字节结尾。`arch_init_pmm` 在插入 `memory` 区之后，对每条非空项做 endian 转换并 `memory_regions_reserve_region`，从可用区抠掉。
 
 #### 4.1.3 structure block 编码
 
@@ -156,6 +157,7 @@ struct device_node {
         struct tree_node dev_node;
         char *name;
         struct property *property;
+        int fdt_offset; /* structure block 内本节点偏移；of_read_reg 用 */
 };
 extern struct device_node *device_root;
 
@@ -172,10 +174,11 @@ struct property {
 | `dev_node` | 孩子/兄弟二叉表示，供深度优先遍历（`dev_tree_get_next`）。 |
 | `name` | 节点名（如 `cpu@0`），`find_by_name` 用。 |
 | `property` | 该节点属性单链表头。 |
+| `fdt_offset` | FDT structure 内本节点偏移；`of_read_reg` 借此回 blob 调 `fdt_read_reg`（父节点同理）。 |
 | `property.name` / `data` / `len` | 属性名、值指针、字节长度。**名和值的数据常常仍指向 map 后的 FDT blob，不复制**——blob 映射必须活着。 |
 | `property.next` | 同一节点上的下一条属性。 |
 
-`compatible` 是 NUL 分隔的字符串列表，匹配逻辑见 §4.3。注意 `struct property` **没有类型字段**——属性名到类型的映射（`get_property_type`）只在建树过滤与调试打印时按需查询；未识别名称的属性照常保留（回退值 `PROPERTY_TYPE_OTHER` 非零，过得了 `if (p_type)`），只是打印时按空值解码（见 §6.3）。
+`compatible` 是 NUL 分隔的字符串列表，匹配逻辑见 §4.3。注意 `struct property` **没有类型字段**——属性名到类型的映射（`get_property_type`）在建树过滤、调试打印、以及 early/`fdt_read_reg` 取属性名串时按需查询；未识别名称的属性照常保留（回退值 `PROPERTY_TYPE_OTHER` 非零，过得了 `if (p_type)`），只是打印时按空值解码（见 §6.3）。
 
 #### 4.2.1 `device_node` 树结构
 
@@ -223,15 +226,15 @@ DT 允许节点用 `phandle`（property handle，属性句柄；或别名 `linux
 
 | 路径 | 职责 |
 |------|------|
-| `modules/dtb/dtb.c` + `fdt.h` / `libfdt.h` | 裁剪 fdt walk、`fdt_check_header`、`raw_get_prop_from_dtb`（自 u-boot 移植） |
-| `dev_tree.c` / `dev_tree.h` | 查找 API、`device_root` |
-| `of.c` / `of.h` | `of_find_matching_node` + `struct of_device_id`：对匹配表逐项调 `dev_node_find_by_compatible`，返回节点并可带出命中的表项 |
-| `property.c` | 类型表（建树过滤 / 打印用）、`property_read_*`（不查表） |
+| `modules/dtb/dtb.c` + `fdt.h` / `libfdt.h` / `dtb.h` | 裁剪 fdt walk、`fdt_check_header`、`fdt_get_property`、`fdt_read_reg`、`raw_get_prop_from_dtb`（walk 自 u-boot 移植） |
+| `modules/dtb/of.c` + `of.h` | `of_find_matching_node`；`of_set_fdt` / `of_read_reg`（树节点 → `fdt_read_reg`） |
+| `dev_tree.c` / `dev_tree.h` | 查找 API、`device_root`；`device_node.fdt_offset` |
+| `property.c` / `property.h` | 类型表（建树过滤 / 打印 / early 属性名）、`property_type_valid`、`property_read_*`（不查表） |
 | `print_property.c` | 调试打印；`parse_print_dtb` 直接走 raw blob，注释自述「仅作解析示例」 |
-| `arch/.../boot/boot_map.c` | MMU 前 raw 读 pl011 `reg` 并映射；把 DTB 整体拷贝到 2 MiB 对齐窗 |
-| `arch/.../boot/start_arch.c` | `map_dtb`、`build_device_tree`、cmdline、调 PSCI/GIC/SPI 注册 |
-| `arch/.../boot/smp.c` | 树：`device_type=cpu` + `reg` + `enable-method` |
-| `arch/.../mm/pmm.c` | raw `memory` 区（MUL 模式 + 回调插 `m_regions`） |
+| `arch/.../boot/boot_map.c` | MMU-off：`raw_get` + PHY 回调/`property_types` + `fdt_read_reg` 读 pl011；DTB 拷到 2 MiB 窗 |
+| `arch/.../boot/start_arch.c` | `map_dtb`、`build_device_tree`（`of_set_fdt`）、cmdline、`psci_init`、**`arch_enumerate_cpus`**（`of_read_reg`）、GIC/SPI |
+| `arch/.../boot/smp.c` | 仅 PSCI `cpu_on` 唤醒（不读 DT） |
+| `arch/.../mm/pmm.c` | MMU 后 raw MUL：`device_type=memory`，回调内循环 `fdt_read_reg` 插 `m_regions` |
 | `arch/.../time/generic_time.c` | 树 + `of_find_matching_node`：arch_timer 的 `interrupts` PPI |
 
 ---
@@ -242,7 +245,7 @@ DT 允许节点用 `phandle`（property handle，属性句柄；或别名 `linux
 
 ```text
 boot_map（MMU 前，全程物理地址）:
-  boot_get_uart_info: raw 找 arm,pl011 的 reg → 按页映射 UART MMIO
+  boot_get_uart_info: raw SINGLE(arm,pl011) + PHY 回调内 fdt_read_reg → 映 UART MMIO
   把 DTB 从 x0 原址整体拷贝到 ROUND_UP(kernel 尾 + UART, 2MiB) 处
   （拷贝量固定 2MiB；源/目的有重叠，按地址大小选前向/后向逐字节搬移）
   更新 setup_info->dtb_ptr 为拷贝目的址
@@ -251,40 +254,49 @@ prepare_arch:
   boot_dtb_header_base_addr = dtb_ptr + blob 内偏移
   fdt_check_header；失败 → 返回错，cmain 处 kernel_panic
 arch_init_pmm（见物理内存篇）:
-  raw MUL 遍历 device_type=memory 的 reg → 插入 m_regions；再打印 reservation block
+  raw MUL(device_type=memory) → 回调按 index 循环 fdt_read_reg 插 m_regions；再打印 reservation block
 arch_start_platform:
-  device_root = build_device_tree(per_cpu(kallocator,BSP_ID), NULL, dtb, 0, 0)
+  device_root = build_device_tree(…); 根上 of_set_fdt(fdt)
   找 chosen + 手写属性链表遍历取 bootargs → cmdline_ptr（直指 blob，不复制）
   psci_init()
-  gic_probe()（失败 → 直接返回错误）
+  arch_enumerate_cpus()（DT cpu → of_read_reg / enable-method → cpu_hw_map / NR_CPU）
+  gic_probe()（失败 → 直接返回错误；v2 bind 用 of_read_reg）
   gic.init_distributor()
-  return irq_space_gic_spi_register(gic.nr_spi())
-arch_start_smp（稍后）:
-  dev_node_find_by_type 沿 dev_tree_get_next 链式遍历 device_type=cpu
-  读 reg / enable-method（非 psci 打印跳过）；psci_func.cpu_on 拉起 AP
+  return arch_irq_spaces_register()
+arch_start_smp（稍后，smp.c）:
+  对已枚举的 cpu_disable 槽：psci_func.cpu_on(cpu_hw_id, …) + 约十秒超时（不读 DT）
 ```
 
-### 6.2 Early raw：为何手写 `arm,pl011` 查找
+### 6.2 Early raw：MMU-off 与 `arm,pl011`
 
-此时没有虚存堆，不能 `build_device_tree`。`boot_get_uart_info` 在物理地址空间里用 `raw_get_prop_from_dtb` 按 compatible 查找（比较类型串取自 `property_types[PROPERTY_TYPE_COMPATIBLE]`），再按 **#address-cells/#size-cells = 2** 的常见 virt 布局拆 `reg`：每 16 字节一对 addr/size，各拆 4 个换端 u32 拼成 64-bit 基址与长度——`reg` 含多对时**最后一对覆盖前面的**。找不到则 `boot_Error()`。字符数组逐字节赋值 `"arm,pl011"`，是为了避免早期依赖可写全局字符串的问题。
+此时没有虚存堆，不能 `build_device_tree`。内核镜像按高位 VA 链接、early 却在**物理地址**上执行（`-mcmodel=large` 会把部分符号做成绝对 VA 常量），因此：
 
-有一处顺序值得**记档**：代码里 `if (!uart_prop_ptr || *uart_len > MIDDLE_PAGE_SIZE) boot_Error();` 发生在**解析 `reg` 之前**，此时 `*uart_len` 还是调用方传入的初值 0，长度上限检查实际恒过；解析出的 `uart_len` 反而没有再被校验。当前 virt DT 的 PL011 只有一对 reg 且远小于 2 MiB，掩盖了这一点（见 §10）。
+- **`property_types` 表**须以 **paddr** 传入（`KERNEL_VIRT_TO_PHY`）：属性名字符串（`compatible` / `reg` / `#address-cells` / `#size-cells` 等）都从表的 `property_string[]` 取，**不要**在 early 路径依赖 `.rodata` 里的 C 字符串字面量 VA。
+- **回调函数指针**、以及回调写入的**静态结果变量取址**，同样要先 `KERNEL_VIRT_TO_PHY` 再 `blr` / 解引用；直接 `bl`（PC 相对）不受影响。
+- `cmp_str`（如 `"arm,pl011"`）放在**栈上逐字节赋值**，与旧纪律一致。
+
+`boot_get_uart_info`：`raw_get_prop_from_dtb`（SINGLE，`match=COMPATIBLE`，`get=REG`，回调为 PHY 后的 `boot_uart_read_callback`）→ 回调内 `fdt_read_reg(..., property_types_paddr, ...)` 按**父节点** cells 解第 0 对 `reg`；失败或 `len==0` / `len > MIDDLE_PAGE_SIZE` 则 `boot_Error()`。长度检查发生在回调写完静态结果之后（见现行 `boot_map.c`）。
+
+### 6.2.1 `fdt_read_reg`（early 与树共用）
+
+`fdt_read_reg(fdt, node, parent, index, property_types_addr, addr, size)`：用表取出 `reg` / `#address-cells` / `#size-cells` 名字符串；父 offset 为 `-1` 时用 Spec 缺省 **2/1**；每字段最多折合两个 u32 cell 进 `u64`（更宽 binding 需另 API）。early UART / pmm 与树侧 `of_read_reg` **同一套 decode**。
 
 ### 6.3 建树
 
-`build_device_tree`：从 struct 偏移递归——节点名、属性（经 strings 块解析名）、子节点；节点与属性对象来自 **BSP `kallocator`**。保留哪个属性由 `get_property_type(name)` 查类型表后按 `if (p_type)` 决定：表的回退值是 `PROPERTY_TYPE_OTHER`（非零），所以实际**只有名字为空的属性被丢弃**，未识别的名字一律以 OTHER 保留（见 §4.2）。一处**记档**：节点分配 `m_alloc` 的返回值未做判空，堆耗尽时直接 NULL 解引用；建树只在 BSP 启动早期跑一次，BSP 堆几乎不可能枯竭，属理论缺陷。正常 virt 镜像可构建出完整树。
+`build_device_tree`：从 struct 偏移递归——节点名、属性（经 strings 块解析名）、子节点；每个 `device_node` 记下 **`fdt_offset`**（供 `of_read_reg`）；根节点创建时 **`of_set_fdt(fdt)`** 记住 blob。节点与属性对象来自 **BSP `kallocator`**。保留哪个属性由 `get_property_type(name)` 查类型表后按 `if (p_type)` 决定：表的回退值是 `PROPERTY_TYPE_OTHER`（非零），所以实际**只有名字为空的属性被丢弃**，未识别的名字一律以 OTHER 保留（见 §4.2）。节点 / 属性 `m_alloc` 失败则整树返回 NULL；`arch_start_platform` 据此交回错误。
 
 ### 6.4 与硬件中断 / 电源的接点
 
-- **GIC：** `gic_probe` 按表匹配多 compatible；从节点 `reg` 取 GICD/GICC 基址（细节见 `27-平台中断-aarch64-GIC.md`）。
+- **GIC：** `gic_probe` 按表匹配多 compatible；v2 bind 用 **`of_read_reg`** 取 GICD/GICC 基址（细节见 `27-平台中断-aarch64-GIC.md`）。
 - **PSCI：** 从 DT 读 method（SMC/HVC）与功能 ID（PSCI 篇）。
 - **UART：** 运行期 `uart_open` 用 early 映好的高半窗；不再二次查找 DT。
+- **CPU 枚举：** `arch_enumerate_cpus` 用 **`of_read_reg`** 读 MPIDR 类 `reg`（唤醒在 `smp.c`，不读 DT）。
 
 ---
 
 ## 7. 公开 API
 
-接口分布在：FDT / 设备树软件面——裁剪 `fdt_*` / `raw_get_prop_from_dtb`（`dtb.h`）、`build_device_tree` + `device_root` + `dev_node_find_*` / `property_read_*`（`dev_tree.h`；建树实现在 `start_arch.c`）。以头文件注释为准（见上列头文件；已与 `.c` 核对）。
+接口分布在：`fdt_*` / `raw_get_prop_from_dtb` / `fdt_read_reg`（`dtb.h`）、`of_*`（`of.h`）、`build_device_tree` + `device_root` + `dev_node_find_*` / `property_read_*`（`dev_tree.h`；建树在 `start_arch.c`）。以头文件注释为准。
 
 **本篇不涉及：** `map_dtb` / `prepare_arch` / `arch_start_platform` 编排（见 `05-平台启动-aarch64.md`）；early UART map（见 `05-平台启动-aarch64.md`/`34-日志与UART控制台.md`）；memmap `memory` 消费（见 `06-物理内存与Buddy分配器.md`）；GIC / PSCI / SMP 对查找结果的使用（见 `27-平台中断-aarch64-GIC.md`/`39-PSCI与处理器电源-aarch64.md`/`28-SMP启动与处理器拓扑.md`）。
 
@@ -292,64 +304,64 @@ arch_start_smp（稍后）:
 
 | 阶段 | 工具 | 说明 |
 |------|------|------|
-| MMU-off / early | **`raw_get_prop_from_dtb`** | 无堆；物理/早期 VA 上的 blob |
+| MMU-off / early | **`raw_get_prop_from_dtb`** + **`fdt_read_reg`** | 无堆；blob / `property_types` / 回调与结果指针用 **paddr**（§6.2） |
 | `prepare_arch` | **`fdt_check_header`** | 已 map 的 `boot_dtb_header_base_addr` |
-| `arch_start_platform` | **`build_device_tree`** 得到 `device_root` | 须已有 BSP `kallocator` |
-| 驱动 probe | `dev_node_find_*`，再 `dev_node_find_property`，然后 `property_read_*` | `node==NULL` 时从 `device_root` 起 |
+| `arch_start_platform` | **`build_device_tree`**（内调 `of_set_fdt`） | 须已有 BSP `kallocator` |
+| 驱动 probe | `dev_node_find_*` / `of_*`，或 `property_read_*` | `node==NULL` 时查找从 `device_root` 起 |
 
 **勿混** early blob 指针与树节点指针。
 
-### 7.2 Raw FDT（`dtb.h`）
+### 7.2 Raw FDT 与 `reg`（`dtb.h`）
 
 ```c
 int fdt_check_header(const void *fdt);
+struct fdt_property *fdt_get_property(const void *fdt, int nodeoffset,
+                                      const char *name);
+error_t fdt_read_reg(const void *fdt, int nodeoffset, int parent_offset,
+                     int index, struct property_type *property_types_addr,
+                     u64 *addr, u64 *size);
+
+typedef void (*raw_get_prop_from_dtb_callback_t)(
+        const void *fdt, int node, int parent,
+        struct property_type *property_types_addr);
 struct fdt_property *raw_get_prop_from_dtb(
-        void *fdt, int offset, struct property_type *property_types_addr,
-        const char *cmp_str, const char *cmp_type_str, u64 raw_get_mode,
-        void (*f)(struct fdt_property *fdt_prop));
-#define DTB_RAW_GET_PROP_MODE_SINGLE 1 /* 找到一条即返回 */
-#define DTB_RAW_GET_PROP_MODE_MUL    0 /* 走到结尾，逐条回调 f */
-/* + fdt_next_node / first_subnode / property_offset / fdt_string … */
+        void *fdt, int offset, int parent_offset,
+        struct property_type *property_types_addr,
+        enum property_type_enum match_prop_type, const char *cmp_str,
+        enum property_type_enum get_prop_type, u64 raw_get_mode,
+        raw_get_prop_from_dtb_callback_t f);
+#define DTB_RAW_GET_PROP_MODE_SINGLE 0 /* 首次命中即停 */
+#define DTB_RAW_GET_PROP_MODE_MUL    1 /* 每个命中调 f */
 ```
 
 | 接口 | 说明 |
 |------|------|
 | `fdt_check_header` | 完整校验顺序见 §4.1.1；失败则 `prepare_arch` 返回错，`cmain` 随之 panic。 |
-| `raw_get_prop_from_dtb` | early UART（`arm,pl011`）与 pmm（`memory`）两个消费者。`offset` 传 0 从根节点起；`property_types_addr` 传 `property_types[]` 表；`cmp_type_str` 决定比对哪个属性名（UART 传 `"compatible"` 的类型项，pmm 传 `"device_type"` 的类型项），`cmp_str` 是目标串。查找逻辑是「按标识属性定位节点、取它的 `reg`」：当前节点的属性里找 `name==cmp_type_str` 且值==`cmp_str` 的项，命中后在该节点内按 `property_types[PROPERTY_TYPE_REG]` 的串找 `reg` 返回（**返回的永远是 `reg`**）；当前节点没有则在子节点递归。SINGLE 模式命中即返回 `reg` 指针；MUL 模式对每条 `reg` 调 `f`、最终返回 NULL。注意模式常量**反向**：SINGLE=1、MUL=0，内部按 `mode & SINGLE` 判停。 |
+| `fdt_get_property` | 已知节点上按名取属性（无 DFS）。 |
+| `fdt_read_reg` | 按父 `#address-cells`/`#size-cells` 解 `reg[index]`；名字一律来自 `property_types_addr`。 |
+| `raw_get_prop_from_dtb` | DFS：`match_prop_type` 的值等于 `cmp_str` 则取 `get_prop_type`；可选 `f(fdt,node,parent,property_types_addr)`。SINGLE 返回该属性指针；MUL 只靠回调、返回 NULL。`parent_offset` 为当前 `offset` 的父（根搜传 `-1`）。消费者：early UART（SINGLE + 回调里 `fdt_read_reg`）、pmm（MUL + 回调内循环 `fdt_read_reg`）。 |
 
-### 7.3 建树与查找（`dev_tree.h`）
+### 7.3 建树、查找与 `of_*`
 
 ```c
-struct device_node *build_device_tree(struct allocator *malloc,
-                                      struct device_node *parent,
-                                      void *fdt, int offset, int depth);
+struct device_node *build_device_tree(…);  /* start_arch.c；设 fdt_offset，根上 of_set_fdt */
 extern struct device_node *device_root;
+/* dev_node_find_* / property_read_* — 见 dev_tree.h */
 
-struct device_node *dev_node_find_by_name / _by_type / _by_compatible(…);
-struct property *dev_node_find_property(node, name, n);
-error_t property_read_string / _u32 / _u64 / _u*_arr(…);
+void of_set_fdt(const void *fdt);
+error_t of_read_reg(const struct device_node *node, int index,
+                    u64 *addr, u64 *size);
+struct device_node *of_find_matching_node(struct device_node *from,
+                                          const struct of_device_id *matches,
+                                          const struct of_device_id **match_out);
 ```
-
-表驱动匹配另有 `of.h`（`modules/dtb/of.c` 全部家当就这一个函数）：
-
-```c
-struct of_device_id {
-        const char *compatible;
-        const void *data;   /* 驱动私有数据，可 NULL；表以全 0 哨兵结尾 */
-};
-struct device_node *
-of_find_matching_node(struct device_node *from,
-                      const struct of_device_id *matches,
-                      const struct of_device_id **match_out);
-```
-
-它按 `matches` 表**逐项**调 `dev_node_find_by_compatible`，先命中的表项优先；`match_out` 可为 NULL，非空时回指命中的表项。当前唯一消费者是 `time/generic_time.c`（表 `arm,armv8-timer`）；GIC 自带 `gic_dt_drivers[]` 表并自己调 `dev_node_find_by_compatible`，**不走**这个 API。
 
 | 接口 | 说明 |
 |------|------|
 | `build_device_tree` | 实现在 **`start_arch.c`**；名字/属性数据仍指向 FDT blob。 |
-| `dev_node_find_by_compatible` | 对 list 中每条 NUL 串**全等**匹配（非前缀）；`arm,psci` 命中靠 list 含该条目（常与 `arm,psci-0.2` 并存）。 |
-| GIC 消费者 | `gic_probe` 多 compatible（见 `27-平台中断-aarch64-GIC.md` §6.3）；不再写死单一串。 |
+| `of_read_reg` | 用 `of_fdt` + `node->fdt_offset` + 父节点 offset，调 `fdt_read_reg(..., property_types, ...)`。消费者：GIC v2 bind、`arch_enumerate_cpus` 的 cpu `reg`。 |
+| `of_find_matching_node` | 按表逐项 `dev_node_find_by_compatible`；当前主消费者 `generic_time`（`arm,armv8-timer`）。GIC 自带表，不走此 API。 |
+| `dev_node_find_by_compatible` | list 内每条 NUL 串**全等**（非前缀）。 |
 
 调试：`print_device_tree` / `parse_print_dtb`（非常用路径，约定从略）。
 
@@ -363,7 +375,7 @@ of_find_matching_node(struct device_node *from,
 
 ## 9. 测试
 
-`modules/test` 里没有 DTB / FDT 测例，覆盖全靠 QEMU `virt` 启动链上能经眼的串口输出：early 找不到 PL011 → `boot_Error()`；`fdt_check_header` 失败打 `check fdt header fail`、`cmain` 随之 panic；`arch_start_platform` 打 `cmdline:%s`（或 `no input cmdline`）；`psci_init` 打 `[ PSCI ] use smc call` / `use hvc call`，缺节点或缺 `method` 打 `cannot find psci node in dtb` 等；SMP 侧非 psci 的 `enable-method` 打 `[ SMP ] we only support psci smp setup method now`；arch_timer 解析失败直接 `kernel_panic`。树建得对不对、查找结果对不对，最终落在 SMP 拉起与 GIC / timer 初始化能否跑通上。失败路径基本碰不到：`fdt_check_header` 的六步校验（版本区间、`totalsize`、三个块越界）都得自造 blob 才触发。`print_device_tree` / `parse_print_dtb` 在 `start_arch.c` 里是注释掉的示例调用，不算覆盖。
+`modules/test` 里没有 DTB / FDT 测例，覆盖全靠 QEMU `virt` 启动链上能经眼的串口输出：early 找不到 PL011 → `boot_Error()`；`fdt_check_header` 失败打 `check fdt header fail`、`cmain` 随之 panic；`arch_start_platform` 打 `cmdline:%s`（或 `no input cmdline`）；`psci_init` 打 `[ PSCI ] use smc call` / `use hvc call`，失败打统一的 `[ PSCI ] init failed`；SMP 侧非 psci 的 `enable-method` 打 `[ SMP ] we only support psci smp setup method now`；arch_timer 解析失败直接 `kernel_panic`。树建得对不对、查找结果对不对，最终落在 SMP 拉起与 GIC / timer 初始化能否跑通上。失败路径基本碰不到：`fdt_check_header` 的六步校验（版本区间、`totalsize`、三个块越界）都得自造 blob 才触发。`print_device_tree` / `parse_print_dtb` 在 `start_arch.c` 里是注释掉的示例调用，不算覆盖。
 
 ---
 
@@ -372,21 +384,19 @@ of_find_matching_node(struct device_node *from,
 - compatible 匹配两条路径语义不同：**树路径**对 string list **逐条全等**（非前缀），过短搜索串不会「吃掉」长串；**raw 路径**只与列表**第一条**串全等（§4.3），`arm,pl011` 必须排第一。
 - GIC：由 `gic_probe` 表匹配（v2 多串；v3 匹配后失败）；细节见 `27-平台中断-aarch64-GIC.md`。
 - PCI host 节点未接入。
-- early raw 与 `device_root` 两阶段指针域不同，勿混。
-- early UART 假定 `#address-cells/#size-cells` 布局；换板可能要改解析。
+- early raw 与 `device_root` 两阶段指针域不同，勿混；MMU-off 路径还须对 `property_types` / 回调 / 静态结果取址用 **paddr**（§6.2）。
+- `fdt_read_reg` / `of_read_reg`：按父节点 cells 解 `reg[index]`，每字段最多折合 **两个** u32 cell 进 `u64`；更宽 binding、以及 `ranges` 总线地址翻译**未做**（§6.2.1）。
+- early UART 只取 `reg` **第 0 对**；多对时其余忽略。长度在回调写完后校验 `0 < len ≤ MIDDLE_PAGE_SIZE`。
 - 不消费 memory reservation block（见 §4.1.2）；保留区与 `memory` 节点重叠时未做优先 reserve。
 - 不做通用 phandle 解析（见 §4.2.2）；跨节点引用链不走本仓库路径。
-- early UART 的 `reg` 长度上限检查发生在解析**之前**、用的是调用方初值 0，实际恒过；解析出的 `uart_len` 不再校验（§6.2，记档）。
-- early UART 的 `reg` 若含多对 addr/size，**最后一对覆盖前面的**（§6.2）。
 - boot 阶段 DTB 拷贝固定 `MIDDLE_PAGE_SIZE`（2 MiB）字节，不参照 `totalsize`：超限 blob 会被截短、不足则连带复制 blob 外的字节；`fdt_check_header` 要到 `prepare_arch` 才对拷贝后的副本执行（§6.1，记档）。
-- `build_device_tree` 的节点内存分配不判空，OOM 时 NULL 解引用（§6.3，记档）。
-- `psci_init` 缺功能 ID 属性只提前 `return`，`enable` 已置 true——上层无法据 `enable` 区分「全功能」与「半装」（§3，记档）。
-- `gic_probe` 表匹配第一个 compatible 命中即定绑；bind 失败直接清零返回错误，**不会**继续试表中后续条目。
+- （已关）`gic_probe` bind 失败不试下一表项——现已 `continue`。
 - arch_timer 解析 `interrupts` 失败、或非 BSP 核无缓存中断号，直接 `kernel_panic`（§3）。
 
 ---
 
 ## 11. 变更记录
+- 2026-11-29：对齐 `fdt_read_reg` / `of_*` / MMU-off PHY——§1–3、§4.2（`fdt_offset`）、§5–7、§10 按现行 `dtb.c`/`of.c`/`boot_map.c`/`pmm.c` 更新；SINGLE=0/MUL=1；early/`fdt_read_reg` 属性名取自 paddr 版 `property_types`；废止「手写 2/2 cell」「uart_len 恒过」「多对取最后一对」旧记档。同日审阅修正：§1 拆开 MMU-off UART 与 MMU 后 pmm；CPU 枚举归 `arch_enumerate_cpus`（非 `smp.c`）。
 - 2026-11-19：底子重评批次——§7 opener。DTB 协议无 ≤2 MiB 上限口径与 `05-平台启动-aarch64.md` 一致。
 - 2026-11-15：全文可读性通读（篇章架构 / 篇章引用 / 词句）。篇章引用三处：篇首全文件名 `05-平台启动-aarch64.md` 缩为「平台启动篇（`05-平台启动-aarch64.md`）」、物理内存篇补号（`06-物理内存与Buddy分配器.md`）；§8「（上一篇）」改「见 ACPI 篇（`35-ACPI与MADT-x86_64.md`）」，与 `35-ACPI与MADT-x86_64.md` 篇回指「DTB 篇（`36-DTB与设备树-aarch64.md`）」对仗；§4.1.4 尾「平台启动篇」补号。格式三处：§1.1 段末 `---` 前缺空行（setext 陷阱，会把上段渲染成二级标题）；§4.1.1 / §4.2.1 两个四级标题前缺空行；§4.1.4 的 `&lt;` HTML 实体还原为 `<`。词句两处：§4.1.4 末段开头「arm64 booting：DTB 8 字节对齐…」电报体且与上方 bullet 重复，改写为以「协议本身无上限」领起；§10「不会“吃掉”长串」的弯引号改用全篇统一的「」。§9 按实况扩写：`modules/test` 确无 DTB 测例（原句属实但过简），补齐 QEMU virt 启动实际可经眼的打印行——`check fdt header fail`、`cmdline:%s` / `no input cmdline`、`[ PSCI ] use smc call`、`[ SMP ] we only support psci smp setup method now`、arch_timer 失败 `kernel_panic`（均已对 `start_arch.c` / `psci.c` / `smp.c` / `generic_time.c` 核对）。另核 SMP 侧 `strcmp_s(method_str, "psci", 5)`、`reg` 配 4 / `enable-method` 配 14（`strlen+1`）、cmdline 手写遍历不走 `dev_node_find_property`、`psci_func.enable = true` 先于功能 ID 检查（`psci.c` L77），均与文一致。余沿 11-14 精读，未变。
 

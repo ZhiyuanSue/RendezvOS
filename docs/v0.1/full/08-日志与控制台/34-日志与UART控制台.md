@@ -161,7 +161,7 @@ PC 经典 **COM1** 基址 **`0x3F8`**（`_X86_16550A_COM1_BASE_`），`inb`/`out
 
 1. `IER = 0`（关中断——early 路径不需要 IRQ）。
 2. LCR 置 DLAB，写 **DLL=1, DLM=0**，在假定 1.8432 MHz 晶振时对应 **115200** baud。
-3. **显式写 `LCR = 0`** 清 DLAB。注意按手册 `WLS[1:0]=00` 是 **5 位字长**，严格说并非 8N1（8N1 应写 `0x03`）；头文件注释记录复位后 LCR 本就是 0，且 QEMU 的 16550 模型并不按 WLS 过滤发送，所以当前配置在 QEMU 下工作正常——但在真实 16550 上这是一个潜在坑，换硬件时应写 `0x03`。
+3. 写 **`LCR = 0x03`**：清 DLAB，并设 **8N1**（`WLS[1:0]=11`）。
 
 **波特率分频计算：** 16550A 内部基准时钟 1.8432 MHz，波特率 = `1.8432 MHz / (16 × divisor)`，故
 
@@ -250,7 +250,7 @@ PrimeCell PL011，MMIO。`uart_open` 传入的虚址即 early 页表已映射的
 `map_color(forward, back)` 把 ANSI 风格的色号映射到上述 VGA 属性字节：先查两张 10 元素矩阵（`forward_color_matrix` / `backword_color_matrix`，入参减去 30 / 40 作下标），再拼成 `(bg << 4) | fg`。实现范围有限，两处值得注意：
 
 - **前景矩阵只实现 ANSI 30–34**（黑/红/绿/黄/蓝，注意 VGA 位序 bit0=蓝 bit1=绿 bit2=红），35–39 一律记为 NONE——`pr_crit/alert/emer` 的洋红（35）打到屏上会是**黑字**，黑底前不可辨。
-- **背景矩阵十项全零**——背景色实际未实现，恒为黑。且 `COLOR_CLR` 调 `map_color(30, 30)` 时，背景下标算作 `30 - 40 = -10`，**越界读** `backword_color_matrix[-10]`，属性字节高 4 位取决于相邻静态数据——这是一处代码缺陷（记档不改，留待修复）。
+- **背景矩阵十项全零**——背景色实际未实现，恒为黑。`COLOR_CLR` 用 `map_color(30, 40)`（黑字黑底码；背景下标合法）。
 
 `char_console_putc` 的细节：`\n` / `\r` 使列回 0（`\n` 并进一行）；`\t` 按 `TAB_SIZE=4` 对齐（`(x+3) & ~3` 式取整）；写满一行自动换行；末行写满触发卷屏——自顶向下逐行 `memcpy` 上移一行再清末行。与 log 的关系：**热路径只改 `console->color`，不写字符**。若要在屏上输出字符，须另调 `CONSOLE_PUTC`——当前 core 树内 `CONSOLE_PUTC` 没有任何调用者。正文实际经串口输出（见 §1）。
 
@@ -348,7 +348,7 @@ u8 map_color(u64 forward, u64 back);
 - VGA 与正文解耦——真正输出字符的是串口。
 - 无行规程；`getc` 无 timeout、无 stdin 接入。
 - PL011 不启用波特编程；换板需确认固件默认或补 IBRD/FBRD。设备侧 RXIM 虽开，但 GIC SPI 不 unmask 就永远只是「设备知道、CPU 不知道」。
-- 潜在真机问题，记档不改：16550 `LCR=0` 严格为 5 位字长（8N1 应为 `0x03`，QEMU 不暴露）；`COLOR_CLR` 的 `map_color(30,30)` 越界读 `backword_color_matrix[-10]`（仅影响 VGA 属性字节高 4 位，串口正文无恙）。
+- （已关）16550 `LCR=0` 五位字长、`COLOR_CLR` 的 `map_color(30,30)` 越界——现为 `LCR=0x03`（8N1）、`map_color(30,40)`。
 - 链接方若做 UART server：handoff 后 **panic / early 仍应能直写**。
 
 ---

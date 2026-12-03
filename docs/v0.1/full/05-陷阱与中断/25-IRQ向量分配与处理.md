@@ -475,7 +475,7 @@ struct irq_space {
 | IDT / 硬件全宽 | IDT **256**（SDM：向量 0–255）；表外号仍可作 IDT 向量，但不进 `local_irq_vector[]` | CPU **没有** 256 项向量表；GIC 用 INTID |
 | 身份 | 向量号 = `local_irq_id` | `[0,64)` = EC；`[64,…)` = intid+64 |
 | 表外窗口 | `[ALLOC_LO, ALLOC_HI]` = `[0x40, 0xEF]` | 同；`choose_local`：local = INTID + 偏移 |
-| 全局数组长度 | `ioapic_init` 内按 `ioapic_nr_gsi()` 申请 | `gic.nr_spi()` |
+| 全局数组长度 | `arch_irq_spaces_register` 按 `ioapic_nr_gsi()` 申请 | SPI：`gic.nr_spi()`；extra：`GIC_EXTRA_NR_INTID * NR_CPU` |
 
 x86 上 Intel 保留 **0–31** 给架构异常。设备 / timer / IPI 必须落在 ≥32 的向量上；timer / spurious / IPI 用固定宏，设备走表外窗口再 bind 进全局表。
 
@@ -487,11 +487,11 @@ aarch64 上为了复用同一套「按编号分发」外形，把 EC 放入前 6
 
 **① 本核表内的固定槽（结构性）**
 
-异常 / EC、timer、IPI，以及 aarch64 上整段 SGI+PPI，都会打到「被中断的那颗核」。入口汇编查的是本核的 `local_irq_vector[]`，所以这些编号落在 `[0, LO)`，直接 `register_irq_handler(id, this_cpu, …)` 即可。handler 可以晚装（timer / IPI），也可以故意不装（x86 spurious：误入则 unknown，随后 panic）。
+异常 / EC、timer、IPI、x86 spurious，以及 aarch64 上整段 SGI+PPI，都会打到「被中断的那颗核」。入口汇编查的是本核的 `local_irq_vector[]`，所以这些编号落在 `[0, LO)`，直接 `register_irq_handler(id, this_cpu, …)` 即可。handler 可以晚装（timer / IPI / spurious 在 `software_enable_APIC`）。
 
 **② 表外窗口 → 某 `irq_space` 的 `priv[]`**
 
-外设 SPI / IOAPIC·GSI（MSI 未做）用大于等于 LO 的 `local_irq_id`。软件上先 `irq_global_alloc(global_irq_id, cpu_id, &local)`，再 `register_irq_handler`，再 `irq_enable(local, cpu, …)`。Global 表按 space 持有（今天各 arch 一个：x86 `irq_space_ioapic_register` / aarch64 `irq_space_gic_spi_register`）；`global_irq_id` 机器内唯一，用 space 的 `[base, base+n)` 路由。亲和写在表项的 `(local_irq_id, cpu_id)` 上，硬件路由由 `irq_enable` → space ops 下发。
+外设 SPI / IOAPIC·GSI（MSI 未做）用大于等于 LO 的 `local_irq_id`。软件上先 `irq_global_alloc(global_irq_id, cpu_id, &local)`，再 `register_irq_handler`，再 `irq_enable(local, cpu, …)`。Global 表按 space 持有（今天：x86 IOAPIC；aarch64 SPI + GIC extra）；平台期统一经 `arch_irq_spaces_register` 挂上（aarch64 为 INTID 范围表驱动；x86 仍 map 投递，仅把 register 从 `ioapic_init` 收口到该入口）。`global_irq_id` 机器内唯一，用 space 的 `[base, base+n)` 路由。亲和写在表项的 `(local_irq_id, cpu_id)` 上，硬件路由由 `irq_enable` → space ops 下发。
 
 `irq_global_alloc` 怎么定本核编号：交给 `space->choose_local`——aarch64 用公式直接给出；x86 在目标核上扫描 `[ALLOC_LO, ALLOC_HI]` 找空闲号。定下之后公共层 CAS `USED` 占全局项，再 `space->bind_local`。
 
@@ -511,9 +511,9 @@ x86_64 local_irq_id（= IDT 向量）布局示意：
 
 aarch64 local_irq_id 布局示意：
 
-  0 ……… 63   64 ……… 95   96 ………………… （SPI 上界）
-  └─本核 EC─┘  └本核 SGI+PPI─┘  └─ 表外 → space entries ─┘
-              (intid 0–31)      (intid 32+；公式映 SPI 下标)
+  0 ……… 63   64 ……… 95   96 ………………… （SPI 上界）   1020–1023+64
+  └─本核 EC─┘  └本核 SGI+PPI─┘  └─ 表外 SPI ─┘        └ extra ┘
+              (intid 0–31)      (intid 32+；公式)     (IAR 特殊/spurious)
 ```
 
 #### 各 ISA 实际占用的区间
@@ -524,7 +524,7 @@ aarch64 local_irq_id 布局示意：
 |-----------|------|------------------|
 | `[0, 31]` | 架构异常 | IDT gate；不是 LAPIC LVT |
 | `0x20`（`ARCH_IRQ_ID_TIMER`） | Timer | PIC：master IRQ0 基址；APIC：**LVT Timer** 的向量字段 |
-| `0x27`（`ARCH_IRQ_ID_SPURIOUS`） | Spurious | **SVR** 的 spurious 字段；当前无专用 handler，误入可 panic |
+| `0x27`（`ARCH_IRQ_ID_SPURIOUS`） | Spurious | **SVR** 的 spurious 字段；本核空 ISR（`IRQ_NO_ATTR`），不另开 space |
 | `0x30`（`ARCH_IRQ_ID_IPI`） | IPI | **ICR** FIXED 投递 |
 | `[0x40, 0xEF]`（`ALLOC_LO..HI`） | 表外设备号 | IOAPIC GSI（表已申请；MSI 未做）；经 per-CPU map 进 space entries |
 
@@ -536,7 +536,7 @@ aarch64 local_irq_id 布局示意：
 |------|------|------|
 | `[0, 63]` | EC / sync | ESR.EC，不是 GIC |
 | **64–95** | SGI+PPI（intid 0–31；含 IPI0、timer PPI） | INTID 固定，落在本核表内。timer 的具体 id 仍由 `arch_get_timer_irq_num` 解析，但槽位已经落在这一段里 |
-| **≥96**（`ALLOC_LO` 起） | SPI（intid 32+） | Distributor 上可配的外设线；公式映 `global_irq_id` |
+| **≥96**（`ALLOC_LO` 起） | SPI（intid 32–1019）；1020–1023 extra | SPI 公式映 `global_irq_id`；extra 每核副本、不 EOI |
 
 和 §1.3 一起看：本核表是每核一份的，固定槽在每核各自挂函数；设备走全局表并记亲和，不是「全 CPU 共用一个 handler」。
 
@@ -564,11 +564,13 @@ aarch64 local_irq_id 布局示意：
 | `kernel/trap/irq_space.c`、`include/rendezvos/trap/irq_space.h` | **编号空间** | registry、alloc/free/find、local 表、`ops_begin` |
 | `include/rendezvos/trap/irq_space_common.h` | **编号空间** | `GLOBAL_IRQ_COMMON`、id / attr 位 |
 | `arch/x86_64/trap/irq_space.h` + `irq_space.c` | **投递 map** | `arch_global_irq`、`local_irq_map`、共享 `arch_irq_space_choose/bind_local` |
-| `arch/x86_64/trap/irq_space_ioapic.c` | **IOAPIC space** | dense GSI 表、`ioapic *` EOI、`irq_space_ioapic_register` |
-| `arch/aarch64/trap/irq_space.h` + `irq_space_gic_spi.c` | **SPI space** | 公式投递、`gic_spi_space` 旁路、`irq_space_gic_spi_register` |
+| `arch/x86_64/trap/irq_space_ioapic.c` | **IOAPIC space** | dense GSI 表、`ioapic *` EOI；由 `arch_irq_spaces_register` 挂上 |
+| `arch/aarch64/trap/irq_space.h` + `irq_space.c` | **INTID 表** | `arch_irq_spaces_register` / `arch_irq_entry_from_local` |
+| `arch/aarch64/trap/irq_space_gic_spi.c` | **SPI space** | 公式投递、`gic_spi_space` 旁路 |
+| `arch/aarch64/trap/irq_space_gic_extra.c` | **GIC extra** | IAR 1020–1023，每核副本 |
 | `kernel/trap/trap.c`、`trap.h` | **分发 / 线控** | `register_irq_handler`、`irq_enable`/`disable`、`trap_handler` |
 | `arch/*/trap/trap.c` | **装表 + CPU EOI** | fixed 注册、`arch_local_eoi`、IDT / VBAR、`arch_irq_local_pending` |
-| `ioapic_init` / `arch_start_platform` | 启动 | 注册 IOAPIC / SPI space |
+| `arch_start_platform` | 启动 | `arch_irq_spaces_register`（x86 先 `ioapic_init` probe） |
 | 平台 APIC / GIC | **硬件 MMIO** | 寄存器细节（见 `26-平台中断-x86_64-APIC与PIC.md` / `27-平台中断-aarch64-GIC.md`） |
 
 ---
@@ -577,12 +579,12 @@ aarch64 local_irq_id 布局示意：
 
 ### 6.1 Boot（软件表必须先于「能收到中断」）
 
-1. BSP 的 `arch_start_platform`：x86 经 `ioapic_init` → `irq_space_ioapic_register`；aarch64 → `irq_space_gic_spi_register(gic.nr_spi())`（须已有内核分配器）。
+1. BSP 的 `arch_start_platform`：x86 经 `ioapic_init`（仅 probe）→ `arch_irq_spaces_register`；aarch64 经 `gic_probe` / `init_distributor` → `arch_irq_spaces_register`（须已有内核分配器）。
 2. 每核 `init_interrupt`：仅 `arch_init_interrupt`（lidt / VBAR；aarch64 路径上可能立刻 enable IRQ）。
 3. 平台 IRQ 接口（x86 `init_irq` / aarch64 `gic.init_cpu_interface`）→ `smp_ipi_init` → …… → `rendezvos_time_init`（register timer；x86 路径上才 `software_enable_APIC`——SVR 软件使能）。
 
 ```text
-arch_start_platform          // BSP：irq_space_ioapic_register / irq_space_gic_spi_register
+arch_start_platform          // BSP：arch_irq_spaces_register（aarch64 表驱动；x86 → ioapic register）
 …
 init_interrupt
   → （space 由平台 register）
@@ -666,7 +668,7 @@ x86 上多个设备可共享同一 IDT 向量（典型 PCI legacy 共享线）�
 
 ## 7. 公开 API
 
-接口分布在：两套 id（`irq_space.h` / `irq_space.c`）与分发（`trap.h` / `trap.c`）——`struct local_irq` / `struct arch_global_irq` / `struct irq_space`、`irq_space_register` / `irq_global_*`、`register_irq_handler`、`irq_enable` / `irq_disable`、`arch_irq_local_pending`、`trap_handler`、`init_interrupt`、space `choose_local` / `bind_local`（x86 共享 `arch_irq_space_*`；aarch64 在 `irq_space_gic_spi.c`）/ `arch_init_interrupt`、`arch_local_eoi`、`arch_unknown_trap_handler`。说明改写自 `irq_space.h` / `trap.h` / `arch/*/trap/irq_space.h` Doxygen。
+接口分布在：两套 id（`irq_space.h` / `irq_space.c`）与分发（`trap.h` / `trap.c`）——`struct local_irq` / `struct arch_global_irq` / `struct irq_space`、`irq_space_register` / `irq_global_*`、`register_irq_handler`、`irq_enable` / `irq_disable`、`arch_irq_local_pending`、`trap_handler`、`init_interrupt`、space `choose_local` / `bind_local`（x86 共享 `arch_irq_space_*`；aarch64 在各 space `.c`）/ `arch_init_interrupt`、`arch_local_eoi`、`arch_unknown_trap_handler`。说明改写自 `irq_space.h` / `trap.h` / `arch/*/trap/irq_space.h` Doxygen。
 
 **本篇不涉及：** `arch_register_fixed_trap` / `trap_class`（见 `23-Trap抽象与分类.md`）；weak `syscall`（见 `24-系统调用入口.md`）；irqchip 寄存器细节（见 `26-平台中断-x86_64-APIC与PIC.md` / `27-平台中断-aarch64-GIC.md`）；timer / IPI 业务语义（见时间子系统篇 / `30-软IPI机制.md`）。
 
@@ -674,7 +676,7 @@ x86 上多个设备可共享同一 IDT 向量（典型 PCI legacy 共享线）�
 
 | 场景 | 顺序 |
 |------|------|
-| BSP 一次 | `arch_start_platform` / `ioapic_init` 里注册 space（须已有 `kallocator`） |
+| BSP 一次 | `arch_start_platform` → `arch_irq_spaces_register`（须已有 `kallocator`；x86 先 `ioapic_init`） |
 | 每核装表 | `arch_start_core` 调 **`init_interrupt`**（→ `arch_init_interrupt`），然后平台 IRQ iface、`smp_ipi_init`，……再到 `rendezvos_time_init` |
 | 设备驱动（首次） | **先 `irq_global_alloc`，再在属主核 `register_irq_handler(..., IRQ_NEED_EOI)`，再 `irq_enable(local, cpu, trigger, polarity)`** |
 | 设备换核 | **旧属主**上：`irq_disable(old_local)`（mask + 排空 pending）→ `free` → `alloc` 给新核 → `irq_enable(new_local, new_cpu, …)`（旧属主 enable；处理函数不变则不 register）。详述（含经属主 boot 线程 IPC 代做）见 **§1.7**；整体语义通用于各 space（含未来 MSI） |
@@ -770,7 +772,7 @@ void arch_unknown_trap_handler(struct trap_frame *tf);
 
 - `irq_global_alloc`：USED/bind 失败 → `-E_REND_AGAIN`；表外窗口用尽 → `-E_REND_OVERFLOW`；参数非法 → `-E_IN_PARAM`。
 - x86：`irq_enable` 可写 RTE/mask；**ISO / MSI / 具体 PCI 设备接线**仍未做时，许多外设仍接不上（见 `26-平台中断-x86_64-APIC与PIC.md` §9.6.8）。
-- 伪中断（spurious）无专用 handler。
+- x86 spurious（`0x27`）本核空 ISR（`IRQ_NO_ATTR`）；aarch64 IAR 1020–1023 走 extra space，不写 EOIR。
 - 没有「同一编号挂多设备」的共享链（后写覆盖）；电平共享见 §6.2。
 - 没有「同一全局中断每核不同 handler」。
 - 没有可移植的 `irq_set_affinity` API；绑核靠 alloc 时的 `cpu_id` + `irq_enable` 下发；换核编排见 **§1.7**（见 `26-平台中断-x86_64-APIC与PIC.md` / `27-平台中断-aarch64-GIC.md`）。

@@ -35,7 +35,7 @@ x86 拉起阶段只做发现：从 bus 0 递归扫，建 `pci_node` 树，再打
 
 | 调用方 | 用法 |
 |--------|------|
-| `arch_start_platform`（`arch/x86_64/boot/start_arch.c`） | `acpi_init` → `ioapic_init` → `m_alloc` 出 `pci_root` → `pci_scan_all(pci_tree_build_callback, pci_root)`，扫描完打印整棵树 |
+| `arch_start_platform`（`arch/x86_64/boot/start_arch.c`） | `acpi_init` → `ioapic_init` → `arch_irq_spaces_register` → `m_alloc` 出 `pci_root` → `pci_scan_all(pci_tree_build_callback, pci_root)`，扫描完打印整棵树 |
 | 测试用例 | `test_pci_scan`（`single_pci_test.c`，`#ifdef PCI`），注册在 `single_test.c` 的用例表里 |
 
 平台路径的 `pci_root` 与 `pci_tree_build_callback` 里的节点分配都没有判空（`m_alloc` 契约保证清零，成功即字段从 0 起；失败则直接崩，见 §6.4）；测试用例路径的两处分配反而都判空，但 callback 失败时返回的 NULL 仍会撞进同一处插树。
@@ -237,7 +237,7 @@ scan_device:
 
 | 场景 | 顺序 |
 |------|------|
-| 平台 | `arch_start_platform`：`acpi_init` → `ioapic_init` → 分配 `pci_root`（**不判空**）→ **`pci_scan_all(cb, pci_root)`**；callback 内节点分配同样没判空 |
+| 平台 | `arch_start_platform`：`acpi_init` → `ioapic_init` → `arch_irq_spaces_register` → 分配 `pci_root`（**不判空**）→ **`pci_scan_all(cb, pci_root)`**；callback 内节点分配同样没判空 |
 | callback | 填 `pci_node`，末尾 **`pci_scan_bar`**，然后 return 节点 |
 | 查找 | **`pci_get_device(vid, did, start)`**（`start` 为 NULL 时从 `pci_root` 起） |
 | enable | **`pci_enable_device`** — **当前恒失败**（IRQ stub），回滚见 §6 |
