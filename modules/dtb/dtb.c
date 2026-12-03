@@ -1,3 +1,16 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/*
+ * FDT walk / check helpers (trimmed libfdt) plus RendezvOS helpers
+ * (e.g. fdt_read_reg, raw_get_prop_from_dtb).
+ *
+ * libfdt portions derived from U-Boot scripts/dtc/libfdt/ (fdt.c, fdt_ro.c).
+ * Upstream libfdt is dual-licensed GPL-2.0-or-later OR BSD-2-Clause;
+ * RendezvOS redistributes under BSD-2-Clause.
+ * See Licenses/bsd-2-clause.txt and docs/v0.1/evolution/PROVENANCE.md.
+ *
+ * Copyright (C) 2006 David Gibson, IBM Corporation.
+ * Copyright (C) 2024-2026 RendezvOS contributors (adaptations and local APIs).
+ */
 #include <modules/dtb/dtb.h>
 #include <modules/log/log.h>
 

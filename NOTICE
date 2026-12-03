@@ -1,0 +1,21 @@
+RendezvOS core
+Copyright 2024-2026 RendezvOS contributors
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file and Licenses/apache-2.0.txt.
+
+---
+
+Third-party components (not Apache-2.0):
+
+1) libfdt (trimmed), via U-Boot scripts/dtc/libfdt / DTC libfdt
+   Files: include/modules/dtb/fdt.h, include/modules/dtb/libfdt.h,
+          modules/dtb/dtb.c (libfdt portions)
+   Copyright (C) 2006 David Gibson, IBM Corporation.
+   Copyright 2012 Kim Phillips, Freescale Semiconductor. (fdt.h)
+   License: BSD-2-Clause (elected; upstream dual GPL-2.0-or-later OR BSD-2-Clause)
+   See Licenses/bsd-2-clause.txt and docs/v0.1/evolution/PROVENANCE.md.
+
+2) .ycm_extra_conf.py
+   YouCompleteMe-style editor config template; Unlicense / public-domain dedication
+   as stated in the file. Not part of the runtime kernel image.

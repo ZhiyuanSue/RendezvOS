@@ -241,7 +241,7 @@ error_t arch_smp_ipi_send(cpu_id_t cpu);
 
 ## 9. 测试
 
-间接：x86 SMP + 用户 map / unmap 走 TLB shootdown（`32-TLB_shootdown与跨核一致性.md` 篇），顺带压满「写槽 → OR bit → 门铃 → dispatch」全链。全仓（core 与 `linux_layer`/`servers`/`tests`）grep `smp_ipi_register`/`smp_ipi_send`，消费者仅此一处，故 soft IPI 机制的正确性目前完全由该路径背书。aarch64 无 in-tree 消费者，IPI 路径只有「每核注册成功、启动不 panic」这一层间接覆盖；若兼容层将来引入第二消费者（如跨核事件通知），应补多核并发注册与发送的专项测例（另见 §4.1 无锁注册的约定）。
+间接：x86 SMP + 用户 map / unmap 走 TLB shootdown（`32-TLB_shootdown与跨核一致性.md` 篇），顺带压满「写槽 → OR bit → 门铃 → dispatch」全链。在 core 与链接进来的兼容层 / servers / 测例中 grep `smp_ipi_register`/`smp_ipi_send`，消费者仅此一处，故 soft IPI 机制的正确性目前完全由该路径背书。aarch64 无 in-tree 消费者，IPI 路径只有「每核注册成功、启动不 panic」这一层间接覆盖；若兼容层将来引入第二消费者（如跨核事件通知），应补多核并发注册与发送的专项测例（另见 §4.1 无锁注册的约定）。
 
 ---
 

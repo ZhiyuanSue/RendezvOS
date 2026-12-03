@@ -74,9 +74,12 @@ Supported standalone RendezvOS configs currently include:
 - `riscv64`
 - `loongarch`
 
+## License
+
+This tree is primarily **Apache-2.0**. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+Third-party exceptions (notably trimmed **libfdt**, redistributed under **BSD-2-Clause**) are listed in `NOTICE` and documented in [`docs/v0.1/evolution/PROVENANCE.md`](docs/v0.1/evolution/PROVENANCE.md). Full license texts live under [`Licenses/`](Licenses/).
+
 ## Acknowledgements
 
-Some code was reused from open-source projects:
-
-- U-Boot: device-tree related code and definitions
-- Linux: errno and other common kernel conventions
+- **libfdt** (via U-Boot / DTC): flattened device-tree walk helpers — see `NOTICE` / `PROVENANCE.md` (BSD-2-Clause elected).

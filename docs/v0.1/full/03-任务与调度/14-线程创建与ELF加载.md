@@ -30,7 +30,7 @@ core **没有进程对象**。能调度的是线程；用户镜像进地址空�
 | 提交 PC / SP | `arch_syscall_set_user_return(syscall_ctx, …)` | 合成 / 拷贝 trap frame + 同 API |
 | 是否再 drop | **否**（由 syscall 返回路径承担） | **是** — `arch_return_to_user` |
 
-core **没有** `task_exec_enter_user`。Path A 的编排在 personality；core 只提供 `load_elf_to_vs` / `generate_user_stack` / arch 原语。现在的 Linux PID1 往往走的是「同款 `linux_exec_replace_image`（clear + load + stack）+ Path B drop」——**不走** `gen_thread_from_elf`。树内 `gen_thread_from_elf` **零调用方**，仍是保留的 harness API，不是默认启动路径。
+core **没有** `task_exec_enter_user`。Path A 的编排在兼容层（personality）；core 只提供 `load_elf_to_vs` / `generate_user_stack` / arch 原语。兼容层拉起首个用户进程时，常见是「同线程 clear + load + stack，再 Path B drop」——**不走** `gen_thread_from_elf`。树内 `gen_thread_from_elf` **零调用方**，仍是保留的 harness API，不是默认启动路径。
 
 ---
 

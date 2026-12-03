@@ -1,3 +1,15 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/*
+ * libfdt — trimmed public macros / error codes for FDT walk.
+ *
+ * Derived from libfdt (via U-Boot scripts/dtc/libfdt/libfdt.h).
+ * Upstream libfdt is dual-licensed GPL-2.0-or-later OR BSD-2-Clause;
+ * RendezvOS redistributes this derivation under BSD-2-Clause.
+ * See Licenses/bsd-2-clause.txt and docs/v0.1/evolution/PROVENANCE.md.
+ *
+ * Copyright (C) 2006 David Gibson, IBM Corporation.
+ * Copyright (C) 2024-2026 RendezvOS contributors (adaptations).
+ */
 #ifndef _RENDEZVOS_LIBFDT_H_
 #define _RENDEZVOS_LIBFDT_H_
 #include <common/endianness.h>

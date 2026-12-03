@@ -7,8 +7,9 @@
  * Messages for system infrastructure (powerd, timer notify, …) live here.
  * hdr.module on the wire is always the destination port service_id.
  *
- * Linux compat and other upper layers define opcodes under
- * include/linux_compat/ipc/ (e.g. clean_protocol.h, vfs_protocol.h).
+ * Compat / other upper layers define their own opcodes in their own
+ * headers. Those opcodes should start at @c KMSG_OP_SYSTEM_END + 1
+ * (per port / service_id; not a single global opcode space).
  */
 
 /* Power control (powerd server port). */

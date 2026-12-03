@@ -537,7 +537,7 @@ bool arch_int_from_kernel(struct trap_frame *tf);
 
 ## 8. 多架构
 
-上表。riscv / loongarch 非 v0.1 主线验收。兼容层路径：`linux_page_fault_irq` / `linux_unknown_trap` 用 fixed class——文档化此路径，勿文档化硬编码向量。
+上表。riscv / loongarch 非 v0.1 主线验收。兼容层缺页 / 未知陷阱应走 fixed class 注册（§3.1）——文档化「按 class 注入」，勿文档化硬编码向量号。
 
 ---
 

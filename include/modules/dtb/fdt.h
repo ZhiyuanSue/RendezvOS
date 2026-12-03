@@ -1,3 +1,18 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/*
+ * Flattened device tree (FDT) on-wire structures and tags.
+ *
+ * Derived from libfdt (via U-Boot scripts/dtc/libfdt/fdt.h).
+ * Upstream libfdt is dual-licensed GPL-2.0-or-later OR BSD-2-Clause;
+ * RendezvOS redistributes this derivation under BSD-2-Clause.
+ * See Licenses/bsd-2-clause.txt and docs/v0.1/evolution/PROVENANCE.md.
+ *
+ * Copyright (C) 2006 David Gibson, IBM Corporation.
+ * Copyright 2012 Kim Phillips, Freescale Semiconductor.
+ * Copyright (C) 2024-2026 RendezvOS contributors (adaptations).
+ *
+ * For the Devicetree Specification, current format version is 17.
+ */
 #ifndef _RENDEZVOS_FDT_H_
 #define _RENDEZVOS_FDT_H_
 #include <common/types.h>

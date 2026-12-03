@@ -93,7 +93,7 @@ v0.1/full/
 
 审定前自查（撰写侧已做一轮，Maintainer 可复验）：
 
-- 无 `old/` 引用；无绑定 `linux_layer/` 等具体上层路径。
+- 无 `old/` 引用；无绑定具体兼容层实现目录或符号名（core 只描述注入点与契约）。
 - core 测试用例命令为 `cd core && make ARCH=<isa> config && make all && make run`（非 `make build`）。
 - 各篇 §10「限制与后续」中的远期工作应在 `evolution/TODO.md` 有对应条目或 design 占位。
 
