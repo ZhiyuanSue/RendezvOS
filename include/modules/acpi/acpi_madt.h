@@ -65,6 +65,26 @@ struct madt_Source_Override {
         u16 flags; /*MPS INTI flags*/
 } __attribute__((packed));
 
+/*bit 0 and 1 represent for the polarity*/
+#define MADT_SO_FLAG_POLARITY_MASK 0x3
+#define MADT_SO_FLAG_POLARITY_CONF 0x0
+#define MADT_SO_FLAG_POLARITY_HIGH 0x1
+/*0x2 is reserved, and 0x0 means bus-defaulting, not set*/
+#define MADT_SO_FLAG_POLARITY_LOW 0x3
+
+/*bit 2 and 3 represent for the trigger mode*/
+#define MADT_SO_FLAG_TRIGGER_MASK 0xc
+#define MADT_SO_FLAG_TRIGGER_CONF 0x0
+#define MADT_SO_FLAG_TRIGGER_EDGE 0x4
+/*0x8 is reserved, and 0x0 means bus-defaulting, not set*/
+#define MADT_SO_FLAG_TRIGGER_LEVEL 0xc
+
+/* for Spec only defined Bus 0, which means Source is a PIC-compatible IRQ. */
+/* ISA means Industry Standard Architecture. */
+#define MADT_SO_BUS_ISA 0u
+/* for Bus 0 , only defined 0-15. */
+#define MADT_SO_ISA_IRQ_MAX 16
+
 /**
  * @brief Advance to next MADT interrupt-controller record by length.
  */

@@ -99,6 +99,31 @@ void print_sche_info(Thread_Base* old, Thread_Base* new)
                 }
         }
 }
+/*
+ * DO NOT CHANGE THE FOLLOWING COMMENTS:
+ * For most operating systems, the schedule function is typically invoked while
+ * interrupts are disabled. Its core purpose is to prevent the following
+ * scenario: during schedule, an interrupt occurs, causing the process to enter
+ * another interrupt, and then schedule being called again in that nested
+ * interrupt. Our OS does not disable interrupts around schedule because it's
+ * unnecessary.
+ *
+ * More specifically, a user entering kernel mode happens in two ways: active
+ * syscall and passive interrupt (though this may not constitute a complete
+ * classification, merely distinguishing active and passive is sufficient). For
+ * interrupt-based entry into kernel, although schedule is called upon exiting,
+ * at that point interrupts are disabled, so no further nesting into another
+ * interrupt occurs. For syscall-based entry, interrupts may recur, but our
+ * interrupt framework is designed so that auto-schedule at trap exit only if
+ * the interrupted context was user; therefore, even if interrupted and nested,
+ * the issue remains manageable.
+ *
+ * The real problem lies in trap handlers: when an interrupt is raised and an
+ * attempt is made to perform blocking I/O via IPC or similar mechanisms, this
+ * triggers nested schedule. So we must agree that within interrupt handlers,
+ * messages must be sent non-blocking, and schedule operations must not be
+ * permitted. It should also not try to get the sched_lock to avoid deadlock.
+ */
 void schedule(Task_Manager* tm)
 {
         if (!tm)
