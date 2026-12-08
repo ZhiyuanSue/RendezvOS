@@ -27,10 +27,20 @@ error_t pci_scan_all(pci_scan_callback callback, struct pci_node* pci_root);
 error_t pci_scan_bar(struct pci_node* pci_dev, const pci_header_t* hdr);
 
 /**
- * @brief Enable IO / MEM / bus master on the device and assign IRQ if needed.
+ * @brief Copy Interrupt Pin/Line from @p hdr into @p pci_dev.
  *
- * actually it's just a placeholder
- * @return May fail when IRQ assignment is unavailable.
+ * Pin 0 (no INTx) forces Line to 0xff so platform route can reject on Line
+ * alone. Line→GSI route stays platform (x86: @c madt_irq_route ).
  */
-error_t pci_enable_device(struct pci_node* pci_device);
+void pci_read_irq_from_header(struct pci_node* pci_dev,
+                              const pci_header_t* hdr);
+/**
+ * @brief Enable IO / MEM / bus master (and power_up stub). Does not touch IRQ.
+ */
+error_t pci_enable_resources(struct pci_node* pci_device);
+
+/**
+ * @brief Clear IO / MEM / bus master and power_down stub.
+ */
+error_t pci_disable_resources(struct pci_node* pci_device);
 #endif

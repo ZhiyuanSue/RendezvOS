@@ -27,8 +27,8 @@ full 正文缺口：（当前无；新增篇目或整篇重写需求在此表格
 | E2 | Port / MSQ 性能与 IPC 演进 | `04-IPC/19-Port与消息模型.md`、`04-IPC/20-阻塞与非阻塞收发.md`、`04-IPC/18-支持IPC的无锁MSQ队列实现.md` | 队列与 port 注册表扩展；背压窗口、批量绕开会合、广播、调度感知 IPC 见 `20` §10.1（均非 v0.1）；design 占位 `design/lockfree-IPC远期.md` |
 | E3 | 运行期 CPU 迁移 / `affinity_mask` | `03-任务与调度/16-CPU亲和性-创建时绑核.md`、`03-任务与调度/13-线程与Task_Manager.md` | v0.1 仅创建时绑核；design 占位 `design/线程运行期迁移与affinity_mask.md` |
 | E4 | 调度：优先级 / 迁移 / exit 协议 | `03-任务与调度/13-线程与Task_Manager.md`、`04-IPC/20-阻塞与非阻塞收发.md` | 默认 `round_robin_schedule`；`scheduler` 函数指针可换（兼容层可注入）；IPC 依赖 / 优先级翻转见 `20` §10.1 |
-| E5 | x86 IOAPIC / MSI 路由 | `05-陷阱与中断/26-平台中断-x86_64-APIC与PIC.md` | RTE/mask/`irq_enable`/定向 EOI 已接；**ISO/MSI/设备接线**未做；design 占位 `design/IRQ亲和性与IOAPIC.md` |
-| E6 | PCI enable / IRQ / BAR | `09-平台模块/38-PCI枚举与配置空间.md` | 源码注释 TODO；当前仅枚举 |
+| E5 | x86 IOAPIC / MSI 路由 | `05-陷阱与中断/26-平台中断-x86_64-APIC与PIC.md`、`09-平台模块/35-ACPI与MADT-x86_64.md` | RTE/mask/`irq_enable`/定向 EOI 已接；**`madt_irq_route` 已接**（ISO/identity）；优先缺口：**设备侧 Line→route→alloc+enable 接线**；其后 MSI；`_PRT`（AML，替换 PCI 对 Line 的依赖；ISO 仍留 ISA）见 `35` §7.3.1 / `38` §4.3；design 占位 `design/IRQ亲和性与IOAPIC.md` |
+| E6 | PCI enable / IRQ / BAR | `09-平台模块/38-PCI枚举与配置空间.md` | **资源与 IRQ 解耦**；PCI 只到 Pin/Line（pin0→line 0xff）；路由在 `madt_irq_route`；BAR 自分配、ECAM 仍未做 |
 | E7 | UEFI / Secure Boot 引导 | `01-启动与初始化/02-启动流程总览.md` | 现行 Multiboot / Linux Image + DTB |
 | E8 | aarch64 EL3/EL2 `drop_to_el1` | `01-启动与初始化/05-平台启动-aarch64.md` | QEMU virt 通常已在 EL1 |
 | E9 | 日志异步 / console-server | `08-日志与控制台/34-日志与UART控制台.md` | 热路径同步 UART；design 占位 `design/日志与console-server.md` |
@@ -45,6 +45,9 @@ full 正文缺口：（当前无；新增篇目或整篇重写需求在此表格
 
 ## 变更记录
 
+- 2026-12-08：E6/E5 文档——PCI Pin/Line 边界、`madt_irq_route` 与 `_PRT`/ISO 分工（`38` §4.3、`35` §7.3.1）；去 hook；pin0→0xff。
+- 2026-12-05：E5/E6 收窄——MADT ISO + `madt_irq_route`；PCI 曾经 hook 填 GSI（12-08 撤销）；残余 MSI/`_PRT`/驱动接线仍属 E5。
+- 2026-12-04：E6 收窄——`pci_enable_resources` / enable 与 IRQ stub 解耦（不回滚 COMMAND）；真 IRQ 路由仍属 E5。
 - 2026-11-24：关闭 **E16**——稠密 logical id + `cpu_hw_map`；回链 `28`。
 - 2026-11-24：新增 **E16**（同日关闭）——原「APIC 当下标」缺口记录。
 - 2026-11-22：关闭 **E15**——空醒 flag + claim 失败路径唤醒；回链 `20` §6.2–§6.4 / §10。

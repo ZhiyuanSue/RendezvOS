@@ -9,7 +9,7 @@ v0.1 · 2026-09-27
 
 ACPI 在同一次平台启动中先执行，但 **PCI 不读 MCFG**。DTB 里的 `pci-host-ecam-generic` **未接入**（见 DTB 篇（`36-DTB与设备树-aarch64.md`））。
 
-**硬件对照：** PCI Local Bus — Configuration Mechanism #1（地址口 `CF8h`、数据口 `CFCh`）；Type 0/1 头、BAR size probe（写全 1 再读）。无 IOAPIC/MSI 路由实现。
+**硬件对照：** PCI Local Bus — Configuration Mechanism #1（地址口 `CF8h`、数据口 `CFCh`）；Type 0/1 头、BAR size probe（写全 1 再读）。INTx：模块只读头 Pin/Line；Line→GSI/sense 在平台（x86：`madt_irq_route`），不经 PCI hook。不写 MSI、不替驱动做 `irq_global_alloc`/`irq_enable`。
 
 ---
 
@@ -17,7 +17,7 @@ ACPI 在同一次平台启动中先执行，但 **PCI 不读 MCFG**。DTB 里的
 
 x86 拉起阶段只做发现：从 bus 0 递归扫，建 `pci_node` 树，再打印。配置空间采用 **legacy PIO**，不是 ECAM。
 
-现有代码能看见设备、测量 BAR 长度并复用 BIOS 已写地址；`pci_enable_device` 骨架被 **IRQ 分配 stub** 阻断——开 IO/MEM/MASTER 之后 `pci_assign_irq` 恒返回 -1，随即回滚 command。
+现有代码能看见设备、测量 BAR 长度并复用 BIOS 已写地址。`pci_enable_resources` / `pci_enable_device` 打开 IO|MEM|MASTER（二者等价，不碰 IRQ）。需要中断时：读节点 `interrupt_line` → 平台 `madt_irq_route` → `irq_global_alloc` → `register_irq_handler` → `irq_enable`。MSI / `_PRT` 见 evolution **E5** 与平台中断篇（`26-平台中断-x86_64-APIC与PIC.md`）。
 
 旧叙述「PIO 或 ECAM」「aarch64 virt ECAM」「与 DTB 双源冲突」——相对当前源码 **均已作废**。
 
@@ -25,9 +25,9 @@ x86 拉起阶段只做发现：从 bus 0 递归扫，建 `pci_node` 树，再打
 
 ## 2. 目标与边界
 
-**提供：** 递归扫描、PCI-PCI bridge 总线号配置、BAR size probe、树回调、`pci_get_device`、command 位 enable/disable 骨架。
+**提供：** 递归扫描、PCI-PCI bridge 总线号配置、BAR size probe、树回调、`pci_get_device`、`pci_enable_resources` / `pci_enable_device`（开 IO|MEM|MASTER）；`pci_read_irq_from_header`（仅 Pin/Line）。
 
-**不做：** ECAM；BAR 资源真正分配（`pci_assign_bar_resource` 返回 0）；IRQ 路由（`pci_assign_irq` 恒失败）；电源管理真实现；aarch64 扫描；MSI/MSI-X。
+**不做：** Line→GSI（属平台 `madt_irq_route`）；ECAM；BAR 真分配；alloc/enable 中断；内嵌 MADT/DT；电源管理真实现；aarch64 扫描；MSI/MSI-X；ACPI `_PRT`。
 
 ---
 
@@ -40,7 +40,7 @@ x86 拉起阶段只做发现：从 bus 0 递归扫，建 `pci_node` 树，再打
 
 平台路径的 `pci_root` 与 `pci_tree_build_callback` 里的节点分配都没有判空（`m_alloc` 契约保证清零，成功即字段从 0 起；失败则直接崩，见 §6.4）；测试用例路径的两处分配反而都判空，但 callback 失败时返回的 NULL 仍会撞进同一处插树。
 
-驱动若调 `pci_enable_device`：先有 `ref_count > 1` 门槛（被两个以上持有者占用直接拒绝）；再 `power_up(stub)`，写 command(IO\|MEM\|MASTER)；因 **`assign_irq` 恒为 -1，会失败并 disable command、`power_down` 回滚**。
+驱动若只需 MMIO/总线主控：调 `pci_enable_resources`（或等价的 `pci_enable_device`）。`ref_count > 1` 则拒绝；`power_up(stub)` 后写 command(IO|MEM|MASTER)。INTx：扫描时 `pci_read_irq_from_header` 填 Pin/Line；编排侧再拿 `interrupt_line` 调平台 route。
 
 ---
 
@@ -60,6 +60,7 @@ struct pci_node {
         u8 bus, device, func, pedding;
         u16 vendor_id, device_id;
         u8 prog_if, subclass, class_code, header_type;
+        u8 interrupt_pin, interrupt_line; /* pin 0→line 0xff; see §4.3 */
         u32 usable_resource_number;
         struct pci_resource bar[MAX_PCI_BAR_NUMBER];
         u8 primary, secondary, subordinate, padding;
@@ -81,6 +82,7 @@ typedef struct {
 | `dev_node` | 挂进 PCI 设备树（桥下面挂孩子）。 |
 | `bus` / `device` / `func` | 配置空间寻址三维坐标（Mechanism #1 的 CF8 编码用）。 |
 | `vendor_id` / `device_id` / class 三元组 / `header_type` | 从配置空间头抄来，供识别与桥判断。 |
+| `interrupt_pin` / `interrupt_line` | 头 0x3C：pin（1=INTA…；0=无）与固件 Line；`pci_read_irq_from_header` 填入，**pin=0 时强制 line=0xff**（清 BIOS 残留）。GSI/sense 不在本节点——平台 `madt_irq_route(line, …)`。 |
 | `bar[]` | 每个 BAR 探测后的基址、长度、IO/MEM 等标志（6 个槽位；64-bit BAR 高低 dword 合占一个槽）。 |
 | `usable_resource_number` | 名义上表示「可用 BAR 个数」，实际**无人读写**，纯占位（记档）。 |
 | `primary` / `secondary` / `subordinate` | **桥**才有意义：本桥连接的总线号范围，递归扫描 secondary。 |
@@ -133,6 +135,33 @@ I/O BAR：   bit0=1  bit1=保留  bit2..31:基址
 ```
 
 64-bit 内存 BAR 紧接着把**相邻下一个 BAR 槽位**当高 dword，重复一轮「写全 1→读回→写回」，高低合成同一个 `bar[]` 条目（`len`、`start_addr` 各自 `hi<<32 | lo`）；若高 dword 已越过本头类型的 BAR 上界，直接 `return -1`。
+
+### 4.3 INTx：Pin / Line / 平台路由
+
+传统 PCI 中断（非 MSI）在设备侧最多 **INTA–D 四条脚**。配置头 0x3C：
+
+| 字段 | 含义 |
+|------|------|
+| Interrupt Pin | `0` = 不用 INTx；`1–4` = INTA–D |
+| Interrupt Line | 固件填写的「接到哪条 IRQ」提示（PIC 时代遗产；现代机上常不可靠） |
+
+**本模块边界（只到 Line）：**
+
+1. `pci_read_irq_from_header` 抄 Pin/Line；**Pin=0 时强制 Line=`0xff`**（清 BIOS 残留），使「无 INTx」与「未连接」在 Line 上统一。
+2. **不**存 GSI / trigger / polarity；**无**平台 hook（已删 `pci_assign_irq` / `pci_set_legacy_irq_router`）。
+3. `pci_enable_*` 只开 IO\|MEM\|MASTER，不碰中断。`pci_enable_device` ≡ `pci_enable_resources`（声明仅在 `pci_ops.h`）。
+
+**编排侧（x86 当前路径）：**
+
+```text
+pci_node.interrupt_line
+    → madt_irq_route(line, pci_bus=true, …)   /* 见 35 §7.3.1：ISO / identity + sense */
+    → irq_global_alloc → register_irq_handler → irq_enable
+```
+
+`madt_irq_route` 对 `line==0xff` 失败，故 Pin=0 设备不会被误路由。
+
+**与 Linux / 长期演进：** Linux 主路径是 `(device, pin) + ACPI _PRT → pdev->irq`，不靠长期保存 raw Line。我们尚无 AML/`_PRT`，暂时用 Line+MADT ISO。接上 `_PRT` 后 PCI INTx 改走 `_PRT`；MADT ISO 仍服务 **ISA IRQ 0–15** 重路由，不是被 `_PRT` 整表取代。MSI 不经 INTA–D。细节与 backlog：evolution **E5**、`26`、`35`。
 
 ---
 
@@ -214,20 +243,18 @@ scan_device:
 ### 6.4 已知源码缺口（以 `.c` 为准）
 
 - **`pci_scan_device` 读头时 function 写死为 `0`**：`pci_config_read_IO_dword(bus, device, 0, …)`，即使入参 `func!=0`。多功能设备的非 0 功能可能读到 **func0 的头**——实际缺陷。
-- **`pci_scan_bar` 判头类型不掩 `header_type` 的 bit7**：直接 `==0` / `==1` 比较，而多功能设备的实际值是 `0x80`/`0x81`，两个分支都进不去，`bar_offset` 和 `last_bar_offset` 都停在 0——循环只跑一次，把 `0x00` 处的 vendor/device dword 当成 BAR0 探测。vendor 寄存器只读，写全 1 硬件无副作用，但 `bar[0]` 里会记进一条垃圾条目并被打印。
 - **`pci_scan_bus` 对扫描返回值不判空**：`pci_scan_device` 的结果直接 `tree_node_insert` 挂树；「callback 返回 NULL（测试用例分配失败）」「桥递归失败或超深度上限」都会返回 NULL，随后就是空指针解引用。`arch_start_platform` 的 `pci_root` 分配、`pci_tree_build_callback` 里的节点分配同样没有判空（`m_alloc` 契约保证清零，但失败即崩）。测试用例路径的两处分配（`test_pci_scan` 的 root、`simple_print_callback` 的节点）**有**判空——没判空的是插树处：callback 返回 NULL 时，崩的还是 `pci_scan_bus`。
 - **`is_pci_bridge` 是死代码**：只看 `class_code==0x06` 不看 subclass，零调用者；真正生效的判断是 `pci_bridge_need_scan`（0x06 且 subclass 0x04/0x07）。
 - **`pci_assign_bar_resource` 永远执行不到**：两处调用点都被 `!pci_bar_resource_assigned(…)` 守卫，而该函数恒 true——它连同返回值一起是死代码。
-- `pci_scan_device`、`pci_assign_irq`、`pci_assign_bar_resource`、`pci_power_up`/`pci_power_down` 都**不在任何头文件声明**，却都不是 `static`——外部无人调用，但链接期全局符号可见。
-- `pci_enable_command` 读 offset 4 的 dword 取低 16 位当 command，写回时高 16 位（status）被写成 0——status 是 RO/W1C 语义，写 0 无效，**无害**（记档）。
-- **type1 头 BAR 上界**：~~`last_bar_offset` 用了 `hdr->type0.bar[1]`（应为 `hdr->type1.bar[1]`）。字段名笔误——但 `type0.bar[1]` 与 `type1.bar[1]` 在 `pci_header_t` union 中偏移相同（均 0x14），编译后地址一致，**运行时行为正确**~~ **已修复**（2026-10-05）：`pci_ops.c:158` 改为 `hdr->type1.bar[1]`，字段名与分支类型一致。
-- enable 路径被 IRQ stub 永久阻断。
+- `pci_scan_device`、`pci_assign_bar_resource`、`pci_power_up`/`pci_power_down` 都**不在任何头文件声明**，却都不是 `static`——外部无人调用，但链接期全局符号可见。`pci_read_irq_from_header` **已在** `pci_ops.h` 声明。
+- `pci_enable_command` 读 offset 4 的 dword 取低 16 位当 command，写回时高 16 位（status）被写成 0——status 是 RO/W1C 语义，写 0 无效，**无害**（记档）。`pci_ops.c` 改为 `hdr->type1.bar[1]`，字段名与分支类型一致。
+- INTx 交换依赖固件 Line（及平台 ISO）；无 `_PRT`；PCI 模块不解析 GSI。
 
 ---
 
 ## 7. 公开 API
 
-接口分布在三个头文件：Mechanism #1 配置读写（`pci.h`）、`pci_scan_*` / `pci_enable_device`（`pci_ops.h`）、`pci_node` 树与查找（`pci_dev_tree.h`）。以头文件注释为准（三者均已与 `.c` 核对）。
+接口分布在三个头文件：Mechanism #1 配置读写（`pci.h`）；扫描 / Pin·Line / enable（**`pci_ops.h`**，含 `pci_enable_*` 唯一定义处）；`pci_node` 树与查找（`pci_dev_tree.h`，**不含** enable 声明）。以头文件注释为准。
 
 **本篇不涉及：** `arch_start_platform` 编排（见 `04-平台启动-x86_64.md`）；ACPI/MCFG（见 `35-ACPI与MADT-x86_64.md`，**不读**）；中断路由 / IOAPIC（见 `26-平台中断-x86_64-APIC与PIC.md`）；aarch64 ECAM / DTB pci-host（**不存在**）。
 
@@ -240,7 +267,8 @@ scan_device:
 | 平台 | `arch_start_platform`：`acpi_init` → `ioapic_init` → `arch_irq_spaces_register` → 分配 `pci_root`（**不判空**）→ **`pci_scan_all(cb, pci_root)`**；callback 内节点分配同样没判空 |
 | callback | 填 `pci_node`，末尾 **`pci_scan_bar`**，然后 return 节点 |
 | 查找 | **`pci_get_device(vid, did, start)`**（`start` 为 NULL 时从 `pci_root` 起） |
-| enable | **`pci_enable_device`** — **当前恒失败**（IRQ stub），回滚见 §6 |
+| enable | **`pci_enable_resources`** / **`pci_enable_device`** — 开 IO|MEM|MASTER（等价） |
+| IRQ | callback：`pci_read_irq_from_header`（Pin/Line）；Line→GSI：平台 `madt_irq_route`（见 `35`） |
 
 ### 7.2 配置空间（PIO）
 
@@ -276,12 +304,13 @@ extern struct pci_node *pci_root;
 struct pci_node *pci_get_device(u16 vendor, u16 device, struct pci_node *start);
 void pci_put_device(struct pci_node *);
 void print_pci_tree(struct pci_node *, int level);
-error_t pci_enable_device(struct pci_node *);  /* IRQ stub → 失败回滚 command */
+error_t pci_enable_resources(struct pci_node *); /* IO|MEM|MASTER，无 IRQ */
+void pci_read_irq_from_header(struct pci_node *, const pci_header_t *); /* Pin/Line */
 ```
 
 `pci_get_device` 从 `start`（NULL 则 `pci_root`）做 DFS，**先匹配 start 自身**再下探子树；命中则 `ref_count += 1`。`pci_put_device` 减一，**减成负数会被钳回 0**。`print_pci_tree` 按层级缩进打印 bus:device.func、Vendor/Device、Class/Subclass/ProgIF、各 BAR 的 start/len/flags。
 
-`pci_enable_device` 入口先查 `ref_count > 1`（设备已被他人持有则直接 `-1`），随后 power_up（stub）→ 置 command 的 IO|MEM|MASTER → assign_irq（恒 `-1`）→ 逐级回滚。**当前必然失败**。`pci_assign_irq` / `pci_assign_bar_resource` / `pci_power_up` / `pci_power_down`：**内部 stub**，均不在头文件声明，不对外承诺。
+`pci_enable_resources`：`ref_count > 1` 则 `-1`；否则 power_up（stub）→ 置 command 的 IO|MEM|MASTER。`pci_enable_device` 现与前者等价。IRQ：编排侧拿 `interrupt_line` 调 `madt_irq_route`（不经本模块）。`pci_assign_bar_resource` / `pci_power_*`：仍为内部 stub。
 
 ---
 
@@ -299,16 +328,19 @@ error_t pci_enable_device(struct pci_node *);  /* IRQ stub → 失败回滚 comm
 
 ## 10. 限制与后续
 
-- 无 ECAM / MSI / 热插拔 / IOAPIC 路由。PIO 只能到 256 字节头。
-- enable 被 IRQ stub 阻断（command 位被翻一轮后回滚）。
+- 无 ECAM / MSI / 热插拔 / `_PRT`。PIO 只能到 256 字节头。
+- INTx：PCI 只到 Pin/Line（§4.3）；平台 `madt_irq_route`；**尚无**驱动侧 `irq_global_alloc`/`irq_enable` 完整接线（E5）。
+- 优先级建议：先接现有 Line 路径端到端 → 有需要再 MSI → 有 AML/真机复杂桥再 `_PRT`（PCI 主路径改 `_PRT` 后，ISO 仍留作 ISA）。
 - BAR 分配 API stub 且调用点恒不可达。
-- 多功能读头硬编码 func0；`pci_scan_bar` 判头不掩 bit7，多功能设备 BAR 探测错位；§6.4 全列（含判空链缺失、`is_pci_bridge` 死代码、`usable_resource_number` 占位）。
-- ~~type1 BAR 上界字段名笔误（`type0.bar[1]` 应为 `type1.bar[1]`，union 偏移相同故运行时无害）~~ 已修复（2026-10-05）。
+- 多功能读头硬编码 func0；§6.4 其余仍开（判空链、`is_pci_bridge` 死代码、`usable_resource_number` 占位等）。
 - 头文件第一行硬编码 `#include <arch/x86_64/io.h>`，模块实质 x86-only。
 
 ---
 
 ## 11. 变更记录
+- 2026-12-08：§4.3 INTx 模型；pin=0→line=0xff；enable 声明仅留 `pci_ops.h`；删树头重复声明。同日早些：去 hook/`pci_assign_irq`/节点 GSI；`madt_irq_route`；`pci_scan_bar` `& 0x7f`。
+- 2026-12-05：INTx 字段曾经 hook 接 MADT（已由 12-08 撤销 hook 路径）。残余 MSI/`_PRT`/驱动接线属 E5。
+- 2026-12-04：E6 收窄——新增 `pci_enable_resources` / `pci_disable_resources`；资源与 IRQ 解耦；§1/§2/§3/§7/§10 同步。
 - 2026-11-19：底子重评批次——§7 opener。事实沿用 11-15。
 - 2026-11-15：全文可读性通读（篇章架构 / 篇章引用 / 词句）。架构大体过关，格式一处：§4.2 末 `---` 前一空行多余，并一。引用一处：篇首「见 DTB 篇」补号（`36-DTB与设备树-aarch64.md`）。事实修正两处：① `pci.h` 的 MMIO 配置通路注释实为 `MMIO way — not implemented`，原 §4.2「注释为空」与 §6.1「仅有 `/*MMIO way*/` 空注释」不实，按原文改写；② 测试路径判空写反——`simple_print_callback` 的节点分配与 `test_pci_scan` 的 root **都**判空（失败 `pr_error` 后返回 NULL / `-E_REND_TEST`），原 §6.4「两个 callback 的节点分配同样没有判空」与 §9「同样不判空」不实，改为「分配有判空、插树无判空：callback 返回的 NULL 仍崩在 `pci_scan_bus`」；§3 同步限定「平台路径」。词句五处：§1「能看见设备…」残句补主语「现有代码」；§7 首「分布在：x86 PCI 发现——…」电报体改为按三个头文件列举；§7「仅 `#ifdef PCI`（…）构建有意义」残句补全；§6.1 / §7.2「是 `u8` 再与 `0xFC`」改「进宏后再 `& 0xFC`」（「与」易读成连词；掩码实际发生在 `SET_PCI_ADDR_REG_VAL`，`PCI_ADDR_REG_OFF_MASK`=0xFC）；§3「直接拒」补「绝」。§6.4 其余缺口逐条复核属实：读头 func 硬编码 0（`pci_config_read_IO_dword(bus, device, 0, …)`）、`pci_scan_bar` 判头不掩 bit7、插树不判空（`pci_ops.c:92`）、`is_pci_bridge` 与 `usable_resource_number` 全仓零引用、`pci_assign_irq` 恒 -1、`pci_assign_bar_resource` 恒 0 且两处调用点被恒 true 守卫挡住、command 写回把 status 写 0（无害）、DFS 先匹配自身、`pci_put_device` 钳 0、`test_pci_scan` 注册在 `single_test.c` 用例表、`-D PCI` 确为 `configure.py` 拼出的带空格形式（`' -D ' + feature`），均与文一致。余沿 11-14 精读，未变。
 

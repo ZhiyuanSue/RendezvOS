@@ -88,6 +88,8 @@ static struct pci_node *simple_print_callback(u8 bus, u8 device, u8 func,
         pci_device_node->class_code = hdr->common.class_code;
         pci_device_node->subclass = hdr->common.subclass;
         pci_device_node->prog_if = hdr->common.prog_if;
+        pci_device_node->header_type = hdr->common.header_type;
+        pci_read_irq_from_header(pci_device_node, hdr);
 
         pci_scan_bar(pci_device_node, hdr);
         return pci_device_node;

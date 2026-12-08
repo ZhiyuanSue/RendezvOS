@@ -73,6 +73,7 @@ struct madt_Source_Override {
 #define MADT_SO_FLAG_POLARITY_LOW 0x3
 
 /*bit 2 and 3 represent for the trigger mode*/
+#define MADT_SO_FLAG_TRIGGER_OFF  2
 #define MADT_SO_FLAG_TRIGGER_MASK 0xc
 #define MADT_SO_FLAG_TRIGGER_CONF 0x0
 #define MADT_SO_FLAG_TRIGGER_EDGE 0x4

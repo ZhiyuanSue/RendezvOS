@@ -30,6 +30,8 @@ struct pci_node {
         u8 subclass;
         u8 class_code;
         u8 header_type;
+        u8 interrupt_pin;
+        u8 interrupt_line;
         /*resources*/
         u32 usable_resource_number;
         struct pci_resource bar[MAX_PCI_BAR_NUMBER];
@@ -45,10 +47,6 @@ struct pci_node {
 };
 extern struct pci_node* pci_root;
 
-/**
- * @brief Enable the PCI device.
- */
-error_t pci_enable_device(struct pci_node* pci_device);
 /**
  * @brief DFS print of pci_node tree (indent by @p level).
  */

@@ -3,7 +3,7 @@
 #include <common/bit.h>
 int next_bus_number;
 int recursion_depth;
-/*TODO: enable device, alloc irq*/
+/*TODO: enable device*/
 bool is_pci_bridge(pci_common_header_t *common)
 {
         return common->class_code == 0x06;
@@ -133,11 +133,24 @@ bool pci_bar_resource_assigned(struct pci_node *pci_dev, int bar_number)
         (void)bar_number;
         return true;
 }
-int pci_assign_irq(struct pci_node *pci_dev)
+void pci_read_irq_from_header(struct pci_node *pci_dev, const pci_header_t *hdr)
 {
-        (void)pci_dev;
-        return -1;
+        if (!pci_dev || !hdr)
+                return;
+        pci_dev->interrupt_pin = 0;
+        pci_dev->interrupt_line = 0xff;
+        u8 header_type = hdr->common.header_type & 0x7f;
+        if (header_type == 0) {
+                pci_dev->interrupt_pin = hdr->type0.interrupt_pin;
+                pci_dev->interrupt_line = hdr->type0.interrupt_line;
+        } else if (header_type == 1) {
+                pci_dev->interrupt_pin = hdr->type1.interrupt_pin;
+                pci_dev->interrupt_line = hdr->type1.interrupt_line;
+        }
+        if (pci_dev->interrupt_pin == 0)
+                pci_dev->interrupt_line = 0xff;
 }
+
 u64 pci_assign_bar_resource(struct pci_node *pci_dev, int bar_number)
 {
         /*TODO:we directly reuse the bios assignment,
@@ -150,10 +163,12 @@ error_t pci_scan_bar(struct pci_node *pci_dev, const pci_header_t *hdr)
 {
         u64 bar_offset = 0;
         u64 last_bar_offset = 0;
-        if (hdr->common.header_type == 0) {
+        u8 header_type = hdr->common.header_type & 0x7f;
+
+        if (header_type == 0) {
                 bar_offset = (vaddr) & (hdr->type0.bar[0]) - (vaddr)hdr;
                 last_bar_offset = (vaddr) & (hdr->type0.bar[5]) - (vaddr)hdr;
-        } else if (hdr->common.header_type == 1) {
+        } else if (header_type == 1) {
                 bar_offset = (vaddr) & (hdr->type1.bar[0]) - (vaddr)hdr;
                 last_bar_offset = (vaddr) & (hdr->type1.bar[1]) - (vaddr)hdr;
         }
@@ -297,28 +312,26 @@ error_t pci_power_down(struct pci_node *pci_device)
         return 0;
 }
 
-error_t pci_enable_device(struct pci_node *pci_device)
+error_t pci_enable_resources(struct pci_node *pci_device)
 {
         error_t e = 0;
         /*check the ref count*/
-        if (pci_device->ref_count > 1)
+        if (!pci_device || pci_device->ref_count > 1)
                 return -1;
-        /*power up the device*/
         if ((e = pci_power_up(pci_device)))
-                goto fail_power;
-        /*set the command*/
-        if ((e = pci_enable_command(pci_device)))
-                goto fail_command;
-
-        /*set the irq*/
-        if ((e = pci_assign_irq(pci_device)))
-                goto fail_irq;
+                return e;
+        if ((e = pci_enable_command(pci_device))) {
+                pci_power_down(pci_device);
+                return e;
+        }
         return 0;
-        /*error handler*/
-fail_irq:
+}
+
+error_t pci_disable_resources(struct pci_node *pci_device)
+{
+        if (!pci_device)
+                return -1;
         pci_disable_command(pci_device);
-fail_command:
         pci_power_down(pci_device);
-fail_power:
-        return e;
+        return 0;
 }

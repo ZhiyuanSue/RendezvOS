@@ -18,7 +18,7 @@ PC 上外设不会直接进入内核入口。CPU 侧永远是：
 
 ```text
 外设线 / 定时器 / IPI
-  → 中断控制器（8259 或 Local APIC [+ I/O APIC RTE/mask/EOI 已接；ISO/设备未接]）
+  → 中断控制器（8259 或 Local APIC [+ I/O APIC RTE/mask/EOI 已接；ISO→GSI 查询已接；设备 alloc/enable / MSI 未接]）
   → 选出一个 IDT 向量号
   → CPU 查 IDT → trap_vec → trap_handler(trap_info=向量)
 ```
@@ -40,9 +40,9 @@ PC 上外设不会直接进入内核入口。CPU 侧永远是：
 | 部件 | 角色 | 本仓库 |
 |------|------|--------|
 | **Local APIC（LAPIC）** | **每核一个**；接收投递给本核的中断；自带 timer、LINT、IPI、spurious | **已实现**（`LocalAPIC.c`） |
-| **I/O APIC** | 板级 / 芯片组；把 PCI / ISA 线编成「发到某个 LAPIC 的某个向量」 | **发现 + RTE/mask/EOI 已接**（MADT → MMIO ensure → Version → mask 全脚 → GSI 表；`ioapic_configure_rte` / `change_mask` / `ioapic_eoi`；trap `irq_enable`/`disable` / EOI 反查）；**ISO / MSI / 设备接线未做** |
+| **I/O APIC** | 板级 / 芯片组；把 PCI / ISA 线编成「发到某个 LAPIC 的某个向量」 | **发现 + RTE/mask/EOI 已接**（MADT → MMIO ensure → Version → mask 全脚 → GSI 表；`ioapic_configure_rte` / `change_mask` / `ioapic_eoi`；trap `irq_enable`/`disable` / EOI 反查）；**MADT ISO→GSI 查询已接**（`madt_irq_route`；PCI 只提供 Line）；**MSI / 驱动侧 alloc+enable 接线未做** |
 
-软件侧 GSI 表 + RTE 编程 / mask / 定向 EOI 已接；驱动路径为 `irq_global_alloc` → `register_irq_handler` → `irq_enable`。ISA→GSI 的 ISO 与 PCI/MSI 接线仍未做——timer / IPI 仍走 LAPIC。
+软件侧 GSI 表 + RTE 编程 / mask / 定向 EOI 已接；驱动路径为读 PCI Line → `madt_irq_route` → `irq_global_alloc` → `register_irq_handler` → `irq_enable`。ISO/identity 查询已接；MSI 与具体设备 handler 接线仍未做——timer / IPI 仍走 LAPIC。
 
 ### 1.3 OS 对硬件的硬依赖（读代码前先对齐）
 
@@ -67,7 +67,9 @@ PC 上外设不会直接进入内核入口。CPU 侧永远是：
 
 **提供：** QEMU / 常见 PC 可启动的最小中断树——8259 或 LAPIC（含 x2APIC 模式切换）、LVT timer、ICR IPI、EOI、PIT 校准源。
 
-**不做（当前）：** MADT **ISO**；MSI；HPET 校准源；Linux IRQ domain；关掉 LAPIC EOI 广播后的纯定向 EOI 策略调优。RTE/mask/`irq_enable` 见 §9.6.8；硬件背景见 §9.6。
+**不做（当前）：** MSI；ACPI `_PRT`；HPET 校准源；Linux IRQ domain；关掉 LAPIC EOI 广播后的纯定向 EOI 策略调优。
+
+**INTx 分层（现状）：** PCI 只保留 Pin/Line（`38` §4.3）→ `madt_irq_route`（`35` §7.3.1：ISO/identity）→ 本篇 IOAPIC RTE / `irq_enable`。长期：PCI 主路径可改 `_PRT`；ISO 仍服务 ISA。MADT ISO 细节见 `35`；RTE/mask/`irq_enable` 见 §9.6.8；硬件背景见 §9.6。
 
 ---
 
@@ -441,7 +443,7 @@ IPI / AP 启动（INIT-SIPI）都走 ICR：
 | `PIC/PIC.c` | 8259 init / mask / EOI |
 | `PIC/LocalAPIC.c` | MMIO / MSR、reset、SVR、LVT、ICR、EOI、校准 |
 | `PIC/PIT.c` | 8254 编程 / `PIT_mdelay` |
-| `PIC/IOAPIC.h` / `IOAPIC.c` | `@c gsi_id_t`（ACPI GSI；与 x86 `global_irq_id` 同号）；`ioapic_init`（MMIO ensure、Version、**mask 全脚**）；`ioapic_configure_rte` / `change_mask` / `ioapic_eoi`（定点写 `+0x40`）；ISO 未做 |
+| `PIC/IOAPIC.h` / `IOAPIC.c` | `@c gsi_id_t`（ACPI GSI；与 x86 `global_irq_id` 同号）；`ioapic_init`（MMIO ensure、Version、**mask 全脚**）；`ioapic_configure_rte` / `change_mask` / `ioapic_eoi`（定点写 `+0x40`）；ISO 查询在 `arch_madt`（非本文件） |
 | `arch/.../trap/irq_space_ioapic.c` | IOAPIC `irq_space`：dense `priv[]`（下标≡GSI）；entry 缓存 `ioapic *` 供 EOI；enable/disable 由下标反推 GSI |
 | `arch/.../trap/trap.c` | `arch_local_eoi`：PIC→`PIC_EOI`；APIC→`APIC_EOI`；源侧 EOI 由 `trap_handler` 调 `space->eoi` |
 | `arch/.../time/time.c` | 校准 + 调 LVT；`software_enable_APIC` |
@@ -569,7 +571,7 @@ u64 PIT_get_hz(void);             /* PIT_TICK_RATE = 1193181 */
 
 ### 9.6 IOAPIC（硬件参考 + 启动发现）
 
-**实现状态：** MADT Type=1 发现、`ioapic_init`（MMIO ensure → Version/`nr_pins` → **mask 全 RTE**）已接；`arch_irq_spaces_register`（space注册）→ `irq_space_ioapic_register`（dense 表 + 每槽缓存 `ioapic *`）；运行时走 trap `irq_enable`/`irq_disable` / `space->eoi`（PIC 层仍导出 `configure_rte`/`change_mask` 给 space 后端）。**无 IOAPIC 也合法**。**仍未做：** ISO、MSI、具体设备接线、SVR 关 EOI 广播。下文含 82093AA 硬件背景；启动步骤见 §9.6.8。
+**实现状态：** MADT Type=1 发现、`ioapic_init`（MMIO ensure → Version/`nr_pins` → **mask 全 RTE**）已接；`arch_irq_spaces_register`（space注册）→ `irq_space_ioapic_register`（dense 表 + 每槽缓存 `ioapic *`）；运行时走 trap `irq_enable`/`irq_disable` / `space->eoi`（PIC 层仍导出 `configure_rte`/`change_mask` 给 space 后端）。**无 IOAPIC 也合法**。MADT ISO→GSI（`madt_irq_route`）已接；PCI 模块只到 Interrupt Line。**仍未做：** MSI、具体设备 alloc+handler 接线、SVR 关 EOI 广播。下文含 82093AA 硬件背景；启动步骤见 §9.6.8。
 
 #### 9.6.1 为什么需要 IOAPIC
 
@@ -719,7 +721,7 @@ Linux 在 `arch/x86/kernel/apic/io_apic.c` 用 `ioapics[]` 记每颗实例的引
 3. 设备开线：`irq_global_alloc` → `register_irq_handler(..., IRQ_NEED_EOI)` → `irq_enable(local, cpu, trigger, polarity)`。
 4. EOI：`arch_local_eoi` → `APIC_EOI`；`trap_handler` 再经 `space->eoi` 对已缓存的 chip 写 `ioapic_eoi`（`+0x40`）。
 
-仍未做：ISO、MSI、设备驱动接线；**不**实现 Linux `ack_ioapic_quirk_irq`（见 §9.6.4.1）。timer / IPI 仍可只靠 LAPIC。
+仍未做：MSI、设备驱动 alloc+enable 接线；**不**实现 Linux `ack_ioapic_quirk_irq`（见 §9.6.4.1）。timer / IPI 仍可只靠 LAPIC。
 
 ---
 
@@ -737,7 +739,7 @@ Linux 在 `arch/x86/kernel/apic/io_apic.c` 用 `ioapics[]` 记每颗实例的引
 
 ## 12. 限制与后续 / 已知缺口
 
-- **IOAPIC RTE/mask/EOI 与 `irq_enable` 已接**；仍无 ISO / MSI / 设备接线，故尚无规范 PCI IRQ（§9.6 / §9.6.8）。
+- **IOAPIC RTE/mask/EOI 与 `irq_enable` 已接**；ISO→GSI（`madt_irq_route`）已接；仍无 MSI / 驱动侧完整接线，故尚无现成 PCI 设备 ISR 路径（§9.6 / §9.6.8）。
 - **要求 Version ≥ `0x20`**（有定向 EOI）；`0x11` 等旧片 `ioapic_init` 直接失败。电平/边沿 IRR quirk 仅文档记录，无 `ack_ioapic_quirk_irq`（§9.6.4.1）。
 - **x2APIC ICR** 定向目的地仍仅 `u8`（写入 [63:56]；[55:32] 恒 0）。
 - ISR / IRR 调试 API 对 RO 寄存器做 set/clear 可能无效。
@@ -747,6 +749,8 @@ Linux 在 `arch/x86/kernel/apic/io_apic.c` 用 `ioapics[]` 记每颗实例的引
 
 ## 13. 变更记录
 
+- 2026-12-08：§2 补 INTx 分层与 `_PRT`/ISO 关系；PCI 去 hook；`madt_irq_route(line)`；回链 `38` §4.3 / `35` §7.3.1。
+- 2026-12-05：ISO→GSI（`madt_irq_route`）已接；§1/§2/§4/§9.6/§12 缺口收窄为 MSI/设备接线；回链 E5 / `35` / `38`。
 - 2026-11-19：底子首评跟进——§3「每核」回指由误写的 §6.1（向量表）改为 §8.1（每核时序）。同日首评：篇首缩号；§5.7 软 IPI 误指「SMP 篇」改为软 IPI 篇（`30-软IPI机制.md`）；§9 opener。
 - 2026-11-15：可读性通读。§5.1 VERSION 残字 `0xH`→`0FH`（82489DX 版本号）；§5.7 启核时序指向由误写的「启动 / PSCI 对照的 x86 篇」改正为 SMP 篇（`28-SMP启动与处理器拓扑.md`）；§8.3 末段与 `---` 间补空行（避免整段被渲染成标题）；§9.6「无 IOAPIC 合法」补顺为「无 IOAPIC 也合法」。事实层沿用 11-14 核验，未再改动。
 - 2026-11-14：全文对照代码精读（`PIC.c` / `LocalAPIC.c` / `IOAPIC.c` / `IRQ.c` / `PIT.c` / `trap.c` / `start_arch.c` / `time.c`）——§1.4、§4、§5.2、§5.6、§5.7、§8.2、§9.6.8 与实现核对一致；§5.4 修正 `PIT_mdelay` 模式与判停方式（mode 0 单次，到 0 后回卷继续倒数，以读回计数值的 i16 负值判停，单次 ≤ ~25 ms；mode 2 仅存在于 `init_8254_cyclical`）；§9.6.3 补 `ioapic_configure_rte` 拒绝 vector <16、先高半后低半写序、写后保持 Mask=1；§9.6.8 补 MADT 无 Type=1 时静默成功、Version 门槛失败经 `arch_start_platform` 上抛为启动失败（无 PIC 回退）；§5.8 MSI 段扩写为「设备发起内存写」模型并指向 `25-IRQ向量分配与处理.md` §1.9；§5.5 / §12 补 `lapic_set_vec` / `lapic_clear_vec` 仅允许 0–127 位；§8.1 补 `arch_smp_flush_tlb_init` 位置；本节重新按日期严格倒序排列。

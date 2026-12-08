@@ -22,14 +22,14 @@ RSDP 探测调用点见启动篇 `04-平台启动-x86_64.md`；表所占物理�
 
 ## 2. 目标与边界
 
-**提供：** legacy BIOS 窗上的 RSDP 扫描辅助；RSDT rev0 walk 与按签名分发；`arch_parser_madt` 用 Local APIC 条目填稠密 `cpu_hw_map` / `NR_CPU` / `CPU_STATE`；挂上 FADT 指针（parser 现为空壳）；暴露 MADT `Local_int_ctrl_address` 供中断篇核对；IOAPIC 条目两轮发现、填 `ioapics[]` 并按 `gsi_base` 排序（映射 MMIO、探测引脚数在 `ioapic_init`，见 `26-平台中断-x86_64-APIC与PIC.md`）。
+**提供：** legacy BIOS 窗上的 RSDP 扫描辅助；RSDT rev0 walk 与按签名分发；`arch_parser_madt` 用 Local APIC 条目填稠密 `cpu_hw_map` / `NR_CPU` / `CPU_STATE`；挂上 FADT 指针（parser 现为空壳）；暴露 MADT `Local_int_ctrl_address` 供中断篇核对；IOAPIC 条目两轮发现、填 `ioapics[]` 并按 `gsi_base` 排序（映射 MMIO、探测引脚数在 `ioapic_init`，见 `26-平台中断-x86_64-APIC与PIC.md`）；MADT Interrupt Source Override（bus 0 / ISA）填内部表；`madt_irq_route` 为平台 Line→GSI+sense（PCI 只提供 Line，见 `38-PCI枚举与配置空间.md`）。
 
 **不做：**
 
 - XSDT / RSDP revision ≥ 1；RSDP / 次级表 checksum（只比签名字符串）
 - Local APIC **online_capable** 热插拔（boot 只认 `Enabled`；未置位则跳过）
-- Interrupt Source Override、x2APIC MADT 条目（type 9）——仍空操作；IOAPIC Type=1 **已发现**并由 `ioapic_init` bring-up；RTE 编程在 `26-平台中断-x86_64-APIC与PIC.md`（非本篇）
-- AML / DSDT、设备热插拔、sleep 状态机
+- x2APIC MADT 条目（type 9）——仍空操作；IOAPIC Type=1 **已发现**并由 `ioapic_init` bring-up；RTE 编程在 `26-平台中断-x86_64-APIC与PIC.md`（非本篇）
+- AML / DSDT、设备热插拔、sleep 状态机；`_PRT` / MSI
 
 ---
 
@@ -178,13 +178,13 @@ struct madt_Local_APIC { /* type = 0 */
 
 #### 4.2.1 MADT 项类型一览
 
-MADT 的 `int_ctrl_structure[]` 是一串 `{u8 type; u8 length; …}` 的变长记录，游标按 `length` 推进。规范定义了十余种 type；本仓库消费 Local APIC 与 IOAPIC（发现），其余空 `break`：
+MADT 的 `int_ctrl_structure[]` 是一串 `{u8 type; u8 length; …}` 的变长记录，游标按 `length` 推进。规范定义了十余种 type；本仓库消费 Local APIC、IOAPIC（发现）与 Interrupt Source Override（ISA→GSI 查询表），其余空 `break`：
 
 | type | 名称 | 字段（除头外） | 本仓库行为 |
 |------|------|----------------|------------|
 | 0 | Local APIC | `_ACPI_P_UID`、`_APIC_ID`、`flags` | `Enabled`：非 BSP 则 `set_cpu_hw_id(NR_CPU)` + `STATE[logical]=cpu_disable` + `NR_CPU++`（受 MAX/`NR_CPUS`）；disabled 打印 `skip` |
 | 1 | IOAPIC | `IO_APIC_ID`、`res`、`IO_APIC_Addr`、`Global_Sys_Int_Base`（`acpi_madt.h` 的真实字段名） | 两轮：计数 → 分配 `ioapics[]` → 填描述，最后按 `gsi_base` 排序；**计数 0 合法**（无 IOAPIC，`ioapics` 不分配）；Version/`nr_pins` 在 `ioapic_init`（`26-平台中断-x86_64-APIC与PIC.md`）探测 |
-| 2 | Interrupt Source Override | `bus_source`、`irq_source`、`gsi`、`flags` | 空 `break`；将来填 IOAPIC 侧 ISO 表（ISA→GSI），不进 irq_space |
+| 2 | Interrupt Source Override | `Bus`、`Source`、`Global_Sys_Int`、`flags`（MPS INTI） | Pass 2：arch 记入 OS 侧 SO 表（Bus=ISA 且 Source&lt;16）；供 `madt_irq_route`；**不**进 irq_space、不写 RTE。与 ACPI `_PRT` 分工见 §7.3 |
 | 3 | NMI Source | `acpi_processor_uid`、`flags`、`lintin` | 空 `break` |
 | 4 | Local APIC NMI | `cpu_id`（0xFF 表示全部 CPU）、`flags`、`lintin` | 空 `break` |
 | 5 | Local APIC Address Override | `reserved`、`lapic_addr`（u64） | 空 `break`（非默认基址机器会卡在 §6.5 核对） |
@@ -192,7 +192,7 @@ MADT 的 `int_ctrl_structure[]` 是一串 `{u8 type; u8 length; …}` 的变长�
 
 `flags` 里 bit 0（`Enabled`）与 bit 1（`Online Capable`，ACPI 4.0+）：本仓库 boot 路径**只认 Enabled**；未置位则跳过该条目。Online Capable 热插拔未做。
 
-上表只列 x86 语境常见的几种；`acpi_madt.h` 的 `enum madt_int_ctrl_type` 实际枚举到 **type 23**——除表内各型外还有 10 x2APIC NMI、11~15 GIC 家族（GICC/GICD/GIC MSI Frame/GICR/GIC_ITS）、16 Multiprocessor Wakeup，以及 17~23 的 LoongArch PIC 家族（CORE_PIC / LIO_PIC / HT_PIC / EIO_PIC / MSI_PIC / BIO_PIC / LPC_PIC）。头文件是多架构共用的，x86 解析器除 0/1 外全走空分支。
+上表只列 x86 语境常见的几种；`acpi_madt.h` 的 `enum madt_int_ctrl_type` 实际枚举到 **type 23**——除表内各型外还有 10 x2APIC NMI、11~15 GIC 家族（GICC/GICD/GIC MSI Frame/GICR/GIC_ITS）、16 Multiprocessor Wakeup，以及 17~23 的 LoongArch PIC 家族（CORE_PIC / LIO_PIC / HT_PIC / EIO_PIC / MSI_PIC / BIO_PIC / LPC_PIC）。头文件是多架构共用的，x86 解析器处理 0/1/2，其余全走空分支。
 
 #### 4.2.2 MADT 游标推进
 
@@ -219,11 +219,11 @@ MADT 的 `int_ctrl_structure[]` 是一串 `{u8 type; u8 length; …}` 的变长�
 | `modules/acpi/acpi_madt.c` | `get_next_ctrl_head` / `final_madt_int_ctrl_head` |
 | `include/modules/acpi/acpi_defs.h` | 探测窗宏（`0x80000` / `0xE0000` 两窗）、34 签名注册表、`enum acpi_table_sig_enum` |
 | `include/modules/acpi/acpi_table.h` | RSDP / 表头 / RSDT / XSDT / `acpi_gas` 结构 |
-| `include/modules/acpi/acpi_madt.h` | MADT 结构、`enum madt_int_ctrl_type`、`for_each_madt_ctrl_head` 宏 |
+| `include/modules/acpi/acpi_madt.h` | MADT 结构、MPS INTI / `MADT_SO_*` 规范宏、`for_each_madt_ctrl_head` |
 | `include/modules/acpi/acpi_fadt.h` | FADT 结构（大量字段尚未消费） |
 | `include/modules/acpi/acpi_arch_hooks.h` | module 侧契约：须提供的 `arch_parser_*` / 表指针 |
 | `include/arch/x86_64/acpi/arch_fadt.h` + `arch/x86_64/acpi/arch_fadt.c` | `arch_parser_fadt`（占位；SCI/复位等尚未消费） |
-| `include/arch/x86_64/acpi/arch_madt.h` + `arch/x86_64/acpi/arch_madt.c` | `arch_parser_madt`；拥有 `madt_table`，填 `NR_CPU` / `CPU_STATE` / `ioapics[]` |
+| `include/arch/x86_64/acpi/arch_madt.h` + `arch/x86_64/acpi/arch_madt.c` | `arch_parser_madt`；拥有 `madt_table`，填 `NR_CPU` / `CPU_STATE` / `ioapics[]` / OS 侧 ISO 索引；`madt_irq_route` |
 | `arch/.../PIC/IRQ.c` | 经 `arch_madt.h` 读 `madt_table->Local_int_ctrl_address`（实现细节见 `26-平台中断-x86_64-APIC与PIC.md`） |
 
 RSDP 探测调用点在启动篇；mmap 如何排除非 Available 在物理内存篇。本表不列那些源文件。
@@ -355,9 +355,30 @@ bool final_madt_int_ctrl_head(madt, curr);
 | 接口 / 字段 | 说明 |
 |-------------|------|
 | `arch_parser_fadt` | 空壳；挂好 `fadt_table` 后即返回成功（SCI/复位等未消费）。 |
-| `arch_parser_madt` | 清 `CPU_STATE`；BSP=`cpu_disable`、`NR_CPU=1`；Local APIC 且 **Enabled**：非 BSP 则写入 `cpu_hw_map` + `STATE[logical]=cpu_disable` + `NR_CPU++`；IOAPIC 两轮填 `ioapics[]` 并按 `gsi_base` 排序；`ioapics` 分配失败 → `nr_ioapics=0` 并返回错误。 |
+| `arch_parser_madt` | 清 `CPU_STATE`；BSP=`cpu_disable`、`NR_CPU=1`；Local APIC 且 **Enabled**：非 BSP 则写入 `cpu_hw_map` + `STATE[logical]=cpu_disable` + `NR_CPU++`；IOAPIC 两轮填 `ioapics[]` 并按 `gsi_base` 排序；Pass 2 同时记录 ISO；`ioapics` 分配失败 → `nr_ioapics=0` 并返回错误。 |
+| `madt_irq_route` | 见下 §7.3.1 |
 | `Local_int_ctrl_address` | 期望 `0xFEE00000`（消费在 `26-平台中断-x86_64-APIC与PIC.md`）。 |
-| ISO / x2APIC / Addr Override | 空 `break`；不解析。 |
+| x2APIC / Addr Override | 空 `break`；不解析。 |
+
+#### 7.3.1 `madt_irq_route`（Line→GSI + sense）
+
+平台入口：任意「IRQ line 号」→ GSI + `irq_trigger` / `irq_polarity`。PCI 模块只提供 Line（见 `38` §4.3），**不经 hook**。
+
+| `irq_line` | 行为 |
+|------------|------|
+| `0xff` | 失败（`-E_IN_PARAM`）；PCI 侧 pin=0 已强制为此值 |
+| `&lt; 16` 且 SO 表有记录 | GSI/flags 用 Source Override |
+| 其余（无 SO，或 `≥ 16`） | identity：`gsi = line`；flags=0（conforming） |
+
+`pci_bus`：conforming 时的总线默认——`false`→ISA edge/high，`true`→PCI level/low。解码在 `decode_madt_so_flag`（先把 CONF 写成显式 INTI bits，再查表）。MPS INTI 宏：`MADT_SO_*`（`acpi_madt.h`）。
+
+**与 `_PRT` / ISO 长期关系：**
+
+- **MADT ISO（本函数里 &lt;16 查表）**：ISA/PIC 风格 IRQ 重路由（键盘、PIT、SCI 等）。长期仍需要。
+- **ACPI `_PRT`（未做，需 AML）**：PCI **(device, pin)→链路/GSI**。接上后 **PCI INTx 主路径走 `_PRT`**，不再依赖 Line→本函数；本函数可作无 `_PRT` 时的 fallback，或仅服务非 PCI 调用方。
+- **不是**「有 `_PRT` 就删掉 &lt;16 的 ISO」——两者覆盖不同中断源。
+
+当前建议：先用 Line→本函数把驱动接线跑通；MSI / `_PRT` 见 E5。
 
 ### 7.4 不变量（实现）
 
@@ -370,13 +391,13 @@ bool final_madt_int_ctrl_head(madt, curr);
 
 ## 8. 多架构
 
-仅 x86_64。aarch64 用 DTB 枚举 CPU / GIC / UART，见下一篇 DTB 篇（`36-DTB与设备树-aarch64.md`）。MADT 头是多架构共用的：`enum madt_int_ctrl_type` 含 GIC 家族（type 11~15）与 LoongArch PIC 家族（type 17~23），但 **x86 解析器只处理 0/1**，其余全是空分支。
+仅 x86_64。aarch64 用 DTB 枚举 CPU / GIC / UART，见下一篇 DTB 篇（`36-DTB与设备树-aarch64.md`）。MADT 头是多架构共用的：`enum madt_int_ctrl_type` 含 GIC 家族（type 11~15）与 LoongArch PIC 家族（type 17~23），但 **x86 解析器只处理 0/1/2**，其余全是空分支。
 
 ---
 
 ## 9. 测试
 
-`modules/test` 里没有 ACPI / MADT 测例，覆盖全靠多核 QEMU 启动的串口输出：walk 每张表打 `acpi table type is %d`，`arch_parser_madt` 每条合法 LAPIC 条目打 `Local APIC id is %d`（未 Enabled 的打 `disabled in MADT, skip`），无 IOAPIC 时打 `[ MADT ] no IOAPIC entries`；拓扑与 `ioapics[]` 填得对不对，最终落在 SMP 唤醒与中断初始化能否跑通上。失败路径基本碰不到：`unsupported revision`、`undefined table` 跳过、已注册未实现签名导致的整体失败、`ioapics` 分配失败、畸形 `length` 记录，都得自造固件才能触发。稀疏 `apic_id` 与挂 SSDT 固件两处风险记 §10。
+`modules/test` 里没有 ACPI / MADT 测例，覆盖全靠多核 QEMU 启动的串口输出：walk 每张表打 `acpi table type is %d`，`arch_parser_madt` 每条合法 LAPIC 条目打 `Local APIC id is %d`（未 Enabled 的打 `disabled in MADT, skip`），每条已记录 ISO 打 `[ MADT ] ISO IRQ %u -> GSI %u flags 0x%x`，无 IOAPIC 时打 `[ MADT ] no IOAPIC entries`；拓扑与 `ioapics[]` 填得对不对，最终落在 SMP 唤醒与中断初始化能否跑通上。失败路径基本碰不到：`unsupported revision`、`undefined table` 跳过、已注册未实现签名导致的整体失败、`ioapics` 分配失败、畸形 `length` 记录，都得自造固件才能触发。稀疏 `apic_id` 与挂 SSDT 固件两处风险记 §10。
 
 ---
 
@@ -384,7 +405,7 @@ bool final_madt_int_ctrl_head(madt, curr);
 
 **框架已就位、尚未填实：**
 
-- `arch_parser_fadt` 空壳；ISO / Address Override 未消费（IOAPIC Type=1 已消费，见 `26-平台中断-x86_64-APIC与PIC.md`）。
+- `arch_parser_fadt` 空壳；Address Override 未消费（IOAPIC Type=1 与 ISO Type=2 已消费；ISO 仅查询表，RTE 仍见 `26-平台中断-x86_64-APIC与PIC.md`）。
 - `acpi_probe_rsdp` 仅 legacy BIOS；无 UEFI / Multiboot2 hint。接入 UEFI 时在 `acpi_init` 内加分支即可。
 - 只走 RSDT（rev0）；无 XSDT、无 RSDP/表 checksum；给 RSDP rev≥1 + XSDT 的固件（典型如 UEFI/OVMF）直接不支持（§4.1.2）。
 - 表区不进 buddy 依赖 mmap 类型正确；若固件误把表标成 `AVAILABLE`，本仓库**不再**按 RSDT 窗兜底 reserve，存在被覆盖风险。
@@ -397,6 +418,9 @@ bool final_madt_int_ctrl_head(madt, curr);
 ---
 
 ## 11. 变更记录
+- 2026-12-08：§7.3.1 写明 `madt_irq_route` 与 `_PRT`/ISO 分工；宏名订正为 `MADT_SO_*`。同日：`0xff` / identity / PCI 去 hook（见 `38`）。
+- 2026-12-05：仅 MPS INTI / `MADT_SO_*` 规范宏进 `acpi_madt.h`；OS 侧 SO 索引仍在 arch（非固件布局）。
+- 2026-12-05：MADT ISO（Type=2）记录 + `madt_irq_route`；§2/§4.2.1/§7.3/§8/§9/§10 同步；回链 E5 / `38`。
 - 2026-11-24：Local APIC 填稠密 `cpu_hw_map`（不再 APIC 当下标）；§1/§4.2/§6/§7/§10 对齐；回链 `28` / E16 关闭。
 - 2026-11-19：底子重评批次——§7 opener。事实沿用 11-15（含 `RENDEZVOS_MAX_CPU_NUMBER`=min(SMP,128)）。
 - 2026-11-15：全文可读性通读（篇章架构 / 篇章引用 / 词句）。篇章架构与格式扫描通过。引用两处：§3「见 PCI 篇」全仓无先例，改裸号 `38-PCI枚举与配置空间.md`；§8 全文件名 `36-DTB与设备树-aarch64.md` 缩为「DTB 篇（`36-DTB与设备树-aarch64.md`）」。事实修正一处（两点位）：§4.2 / §7.4 均写 `RENDEZVOS_MAX_CPU_NUMBER`「当前 128」不实——`limits.h` 分两支，仅当未定义 `NR_CPUS` 才取 128，而构建期 Makefile 恒传 `-DNR_CPUS=$(SMP)`（默认 `SMP=4`），内核实际取 `min(SMP, 128)`。§9 按 `modules/test` 实况扩写：确无 ACPI/MADT 测例（原句属实但过简），补齐间接覆盖实际经眼的打印行（`Local APIC id is %d`、`disabled in MADT, skip`、`[ MADT ] no IOAPIC entries` 等，均已对 `arch_madt.c` 核对）与未覆盖的失败路径清单。另核 34 签名注册表（enum 除 `ACPI_NR_TABLES` 哨兵恰 34 项）、`get_acpi_table_type_from_sig` 返回 `-E_RENDEZVOS`、游标 `==` 终止、`xapic_check_base_addr` 判空缺失，均与文一致。余沿 11-14 精读，未变。

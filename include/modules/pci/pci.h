@@ -81,7 +81,7 @@ typedef struct {
         u8 bist;
 } pci_common_header_t;
 
-// Type 0: 标准设备头部
+// Type 0
 typedef struct {
         pci_common_header_t common;
 
