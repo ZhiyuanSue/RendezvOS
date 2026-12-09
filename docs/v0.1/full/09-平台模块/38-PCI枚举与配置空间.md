@@ -2,7 +2,7 @@
 
 v0.1 · 2026-09-27
 
-本篇覆盖：`modules/pci/pci_ops.c`、`pci_dev_tree.c`、`include/modules/pci/*.h`，以及 x86 `arch_start_platform` 里的 `pci_scan_all`。
+本篇覆盖：`modules/pci/pci_ops.c`、`dev_tree.c`、`include/modules/pci/*.h`，以及 x86 `arch_start_platform` 里的 `pci_scan_all`。
 
 **仅 x86 legacy PIO（`0xCF8` / `0xCFC`）；无 MMIO ECAM；aarch64 无 pci 模块链路。**
 构建：`config_x86_64.json` 中 `modules.pci.use=true`，`features:["PCI"]` 经 `script/config/configure.py` 拼进全局 `CFLAGS`（`-D PCI`），测试用例的 `#ifdef PCI` 由此生效。头文件第一行硬编码 `#include <arch/x86_64/io.h>`——别的架构根本编不过，配置也只在 x86_64 启用本模块。
@@ -35,7 +35,7 @@ x86 拉起阶段只做发现：从 bus 0 递归扫，建 `pci_node` 树，再打
 
 | 调用方 | 用法 |
 |--------|------|
-| `arch_start_platform`（`arch/x86_64/boot/start_arch.c`） | `acpi_init` → `ioapic_init` → `arch_irq_spaces_register` → `m_alloc` 出 `pci_root` → `pci_scan_all(pci_tree_build_callback, pci_root)`，扫描完打印整棵树 |
+| `arch_start_platform`（`arch/x86_64/boot/start_arch.c`） | `acpi_init` → `ioapic_init` → `arch_irq_spaces_register` → `m_alloc` PCI 根 → `device_set_kind(…, DEV_FLAG_KIND_PCI)` → 发布 `dev_root` → `pci_scan_all(…)`，扫描完打印整棵树 |
 | 测试用例 | `test_pci_scan`（`single_pci_test.c`，`#ifdef PCI`），注册在 `single_test.c` 的用例表里 |
 
 平台路径的 `pci_root` 与 `pci_tree_build_callback` 里的节点分配都没有判空（`m_alloc` 契约保证清零，成功即字段从 0 起；失败则直接崩，见 §6.4）；测试用例路径的两处分配反而都判空，但 callback 失败时返回的 NULL 仍会撞进同一处插树。
@@ -56,7 +56,7 @@ struct pci_resource {
 };
 
 struct pci_node {
-        struct tree_node dev_node;
+        struct device_node dev_node; /* 公共头（tree_node + DEV_FLAG_KIND_PCI）；见 E17 */
         u8 bus, device, func, pedding;
         u16 vendor_id, device_id;
         u8 prog_if, subclass, class_code, header_type;
@@ -79,7 +79,7 @@ typedef struct {
 
 | 字段 | 为什么要有 |
 |------|-----------|
-| `dev_node` | 挂进 PCI 设备树（桥下面挂孩子）。 |
+| `dev_node` | 公共 `device_node`；树挂在 `dev_node.node`；平台发布为 `dev_root`。 |
 | `bus` / `device` / `func` | 配置空间寻址三维坐标（Mechanism #1 的 CF8 编码用）。 |
 | `vendor_id` / `device_id` / class 三元组 / `header_type` | 从配置空间头抄来，供识别与桥判断。 |
 | `interrupt_pin` / `interrupt_line` | 头 0x3C：pin（1=INTA…；0=无）与固件 Line；`pci_read_irq_from_header` 填入，**pin=0 时强制 line=0xff**（清 BIOS 残留）。GSI/sense 不在本节点——平台 `madt_irq_route(line, …)`。 |
@@ -171,7 +171,7 @@ pci_node.interrupt_line
 |------|------|
 | `pci.h` | CF8/CFC 编址宏、`pci_config_read/write_IO_dword`、头结构 |
 | `pci_ops.c` | `pci_scan_*`、BAR probe、enable 骨架 |
-| `pci_dev_tree.c` | 树节点 / 打印 / 查找 |
+| `dev_tree.c` | 树节点 / 打印 / 查找 |
 | `arch/.../start_arch.c` | 平台阶段调用扫描 |
 
 ---
@@ -254,7 +254,7 @@ scan_device:
 
 ## 7. 公开 API
 
-接口分布在三个头文件：Mechanism #1 配置读写（`pci.h`）；扫描 / Pin·Line / enable（**`pci_ops.h`**，含 `pci_enable_*` 唯一定义处）；`pci_node` 树与查找（`pci_dev_tree.h`，**不含** enable 声明）。以头文件注释为准。
+接口分布在三个头文件：Mechanism #1 配置读写（`pci.h`）；扫描 / Pin·Line / enable（**`pci_ops.h`**，含 `pci_enable_*` 唯一定义处）；`pci_node` 树与查找（`dev_tree.h`，**不含** enable 声明）。以头文件注释为准。
 
 **本篇不涉及：** `arch_start_platform` 编排（见 `04-平台启动-x86_64.md`）；ACPI/MCFG（见 `35-ACPI与MADT-x86_64.md`，**不读**）；中断路由 / IOAPIC（见 `26-平台中断-x86_64-APIC与PIC.md`）；aarch64 ECAM / DTB pci-host（**不存在**）。
 
@@ -293,14 +293,14 @@ error_t pci_scan_bar(struct pci_node *dev, const pci_header_t *hdr);
 | 接口 | 说明 |
 |------|------|
 | `pci_scan_all` | `next_bus_number=1`、`recursion_depth=0`，从 bus 0 递归，深度上限 `PCI_MAX_RECURSION_DEPTH`=16；扫完 `print_pci_tree`。Bridge（class 0x06, subclass 0x04/07）在 `0x18` 写一个 dword：subordinate 先 0xFF、递归后回填。 |
-| `pci_scan_bus` | device 0..31；多功能（`header_type` bit7）再试 func 1..7；返回节点**不判空**即插树（§6.4）。 |
+| `pci_scan_bus` | device 0..31；多功能（`header_type` bit7）再试 func 1..7；callback 返回 NULL 则跳过插树。 |
 | `pci_scan_bar` | 空槽/未分配跳过；写全 1 测量 size，写回 origin；64-bit BAR 合并相邻槽位；**不**新分配资源。 |
 | 缺口 | `pci_scan_device` 读头时 **func 硬编码为 0**——多功能非 0 功能可能读到 func0 头。 |
 
 ### 7.4 树与 enable
 
 ```c
-extern struct pci_node *pci_root;
+extern struct device_node *dev_root; /* 平台把 PCI 森林根发布到此 */
 struct pci_node *pci_get_device(u16 vendor, u16 device, struct pci_node *start);
 void pci_put_device(struct pci_node *);
 void print_pci_tree(struct pci_node *, int level);
@@ -308,7 +308,7 @@ error_t pci_enable_resources(struct pci_node *); /* IO|MEM|MASTER，无 IRQ */
 void pci_read_irq_from_header(struct pci_node *, const pci_header_t *); /* Pin/Line */
 ```
 
-`pci_get_device` 从 `start`（NULL 则 `pci_root`）做 DFS，**先匹配 start 自身**再下探子树；命中则 `ref_count += 1`。`pci_put_device` 减一，**减成负数会被钳回 0**。`print_pci_tree` 按层级缩进打印 bus:device.func、Vendor/Device、Class/Subclass/ProgIF、各 BAR 的 start/len/flags。
+`pci_get_device` 从 `start`（NULL 则 `device_to_pci(dev_root)`）做 DFS，**先匹配 start 自身**再下探子树；命中则 `ref_count += 1`。`pci_put_device` 减一，**减成负数会被钳回 0**。`print_pci_tree` 按层级缩进打印 bus:device.func、Vendor/Device、Class/Subclass/ProgIF、各 BAR 的 start/len/flags。
 
 `pci_enable_resources`：`ref_count > 1` 则 `-1`；否则 power_up（stub）→ 置 command 的 IO|MEM|MASTER。`pci_enable_device` 现与前者等价。IRQ：编排侧拿 `interrupt_line` 调 `madt_irq_route`（不经本模块）。`pci_assign_bar_resource` / `pci_power_*`：仍为内部 stub。
 
@@ -344,7 +344,7 @@ void pci_read_irq_from_header(struct pci_node *, const pci_header_t *); /* Pin/L
 - 2026-11-19：底子重评批次——§7 opener。事实沿用 11-15。
 - 2026-11-15：全文可读性通读（篇章架构 / 篇章引用 / 词句）。架构大体过关，格式一处：§4.2 末 `---` 前一空行多余，并一。引用一处：篇首「见 DTB 篇」补号（`36-DTB与设备树-aarch64.md`）。事实修正两处：① `pci.h` 的 MMIO 配置通路注释实为 `MMIO way — not implemented`，原 §4.2「注释为空」与 §6.1「仅有 `/*MMIO way*/` 空注释」不实，按原文改写；② 测试路径判空写反——`simple_print_callback` 的节点分配与 `test_pci_scan` 的 root **都**判空（失败 `pr_error` 后返回 NULL / `-E_REND_TEST`），原 §6.4「两个 callback 的节点分配同样没有判空」与 §9「同样不判空」不实，改为「分配有判空、插树无判空：callback 返回的 NULL 仍崩在 `pci_scan_bus`」；§3 同步限定「平台路径」。词句五处：§1「能看见设备…」残句补主语「现有代码」；§7 首「分布在：x86 PCI 发现——…」电报体改为按三个头文件列举；§7「仅 `#ifdef PCI`（…）构建有意义」残句补全；§6.1 / §7.2「是 `u8` 再与 `0xFC`」改「进宏后再 `& 0xFC`」（「与」易读成连词；掩码实际发生在 `SET_PCI_ADDR_REG_VAL`，`PCI_ADDR_REG_OFF_MASK`=0xFC）；§3「直接拒」补「绝」。§6.4 其余缺口逐条复核属实：读头 func 硬编码 0（`pci_config_read_IO_dword(bus, device, 0, …)`）、`pci_scan_bar` 判头不掩 bit7、插树不判空（`pci_ops.c:92`）、`is_pci_bridge` 与 `usable_resource_number` 全仓零引用、`pci_assign_irq` 恒 -1、`pci_assign_bar_resource` 恒 0 且两处调用点被恒 true 守卫挡住、command 写回把 status 写 0（无害）、DFS 先匹配自身、`pci_put_device` 钳 0、`test_pci_scan` 注册在 `single_test.c` 用例表、`-D PCI` 确为 `configure.py` 拼出的带空格形式（`' -D ' + feature`），均与文一致。余沿 11-14 精读，未变。
 
-- 2026-11-14：全文对照代码复核（pci.h/pci_ops.c/pci_dev_tree.c/single_pci_test.c/start_arch.c/config_x86_64.json/configure.py）。修正 `usable_resource_number` 旧表述「能用的 BAR 个数」——全仓无人读写，纯占位；补 §6.4 六条新缺口：`pci_scan_bar` 判头不掩 `header_type` bit7（0x80/0x81 两头落空，把 0x00 vendor dword 当 BAR0）、`pci_scan_bus` 插树不判空与 `pci_root`/callback 分配不判空链、`is_pci_bridge` 死代码、`pci_assign_bar_resource` 调用点恒不可达、若干符号 non-static 却不头文件声明、command dword 写回把 status 写 0（无害）。§3/§7.1 补 `arch_start_platform` 真实链路与 `ref_count>1` 门槛；§4.2 补 64-bit BAR 高 dword 合并；§6.1 补 `u8` offset 只够 256 字节头；§6.2 重写扫描流程（深度上限 16、subordinate 先 0xFF 后回填、桥分支先 callback 后配总线号）；§7.4 补 DFS 先匹配自身、put 钳 0、打印格式；§9 补 `#ifdef PCI` 生效机制与 AMD 特判；篇首补 `-D PCI` 构建来源与 x86-only 头依赖。
+- 2026-11-14：全文对照代码复核（pci.h/pci_ops.c/dev_tree.c/single_pci_test.c/start_arch.c/config_x86_64.json/configure.py）。修正 `usable_resource_number` 旧表述「能用的 BAR 个数」——全仓无人读写，纯占位；补 §6.4 六条新缺口：`pci_scan_bar` 判头不掩 `header_type` bit7（0x80/0x81 两头落空，把 0x00 vendor dword 当 BAR0）、`pci_scan_bus` 插树不判空与 `pci_root`/callback 分配不判空链、`is_pci_bridge` 死代码、`pci_assign_bar_resource` 调用点恒不可达、若干符号 non-static 却不头文件声明、command dword 写回把 status 写 0（无害）。§3/§7.1 补 `arch_start_platform` 真实链路与 `ref_count>1` 门槛；§4.2 补 64-bit BAR 高 dword 合并；§6.1 补 `u8` offset 只够 256 字节头；§6.2 重写扫描流程（深度上限 16、subordinate 先 0xFF 后回填、桥分支先 callback 后配总线号）；§7.4 补 DFS 先匹配自身、put 钳 0、打印格式；§9 补 `#ifdef PCI` 生效机制与 AMD 特判；篇首补 `-D PCI` 构建来源与 x86-only 头依赖。
 - 2026-10-05：修复 `pci_ops.c:158` type1 BAR 上界字段名笔误——`hdr->type0.bar[1]` → `hdr->type1.bar[1]`（`pci_header_t` union 偏移相同故运行时无害，改以保持字段名与分支类型一致）；§6.4 同步标记已修复。
 - 2026-10-05：核对 §6.4 "type1 BAR 上界笔误"——确认 `pci_ops.c:158` 写成 `hdr->type0.bar[1]`（应为 `hdr->type1.bar[1]`），但 `pci_header_t` union 中 `type0.bar[1]` 与 `type1.bar[1]` 偏移相同（均 0x14），编译后地址一致，运行时行为正确。§6.4 描述由"疑似笔误"改为明确"字段名笔误，union 偏移相同故运行时无害"。建议改 `type1.bar[1]` 提高可读性（待 maintainer 确认）。
 - 2026-10-05：最终词句顺畅。

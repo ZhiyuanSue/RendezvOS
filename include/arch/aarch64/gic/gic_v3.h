@@ -11,6 +11,6 @@
  * (no Redistributor / IROUTER / ITS). Callers use only @c gic_chip in gic.h.
  */
 
-error_t gic_v3_bind(struct device_node *node);
+error_t gic_v3_bind(struct dtb_device_node *node);
 
 #endif /* _RENDEZVOS_GIC_V3_H_ */

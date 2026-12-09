@@ -26,7 +26,7 @@ u32 arch_get_timer_irq_num(bool is_bsp)
 {
         const struct of_device_id *match;
         const char *irq_prop_name;
-        struct device_node *node;
+        struct dtb_device_node *node;
         struct property *prop;
         u32 cells[12];
         u32 cell0, n_cells, type, ppi, intid;
@@ -37,7 +37,7 @@ u32 arch_get_timer_irq_num(bool is_bsp)
         if (!is_bsp)
                 goto fail;
 
-        node = of_find_matching_node(device_root, arch_timer_of_match, &match);
+        node = of_find_matching_node(NULL, arch_timer_of_match, &match);
         if (!node || !match)
                 goto fail;
 
@@ -46,7 +46,7 @@ u32 arch_get_timer_irq_num(bool is_bsp)
         n_cells = cell0 + 3u;
 
         irq_prop_name = property_types[PROPERTY_TYPE_INTERRUPT].property_string;
-        prop = dev_node_find_property(
+        prop = dtb_node_find_property(
                 node, (char *)irq_prop_name, (int)strlen(irq_prop_name));
         if (!prop || prop->len < (int)(n_cells * sizeof(u32)))
                 goto fail;

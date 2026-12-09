@@ -43,11 +43,11 @@ void psci_init(void)
         char* cpu_on_char = "cpu_on";
         char* cpu_off_char = "cpu_off";
         char* cpu_suspend_char = "cpu_suspend";
-        struct device_node* node =
-                dev_node_find_by_compatible(NULL, compatible);
+        struct dtb_device_node* node =
+                dtb_node_find_by_compatible(NULL, compatible);
         if (!node)
                 goto psci_init_fail;
-        struct property* prop = dev_node_find_property(node, method, 7);
+        struct property* prop = dtb_node_find_property(node, method, 7);
         if (!prop)
                 goto psci_init_fail;
         if (property_read_string(prop, &method_name))
@@ -67,22 +67,22 @@ void psci_init(void)
         psci_func.system_off = psci_system_off;
         psci_func.system_reset = psci_system_reset;
 
-        prop = dev_node_find_property(node, migrate_char, 8);
+        prop = dtb_node_find_property(node, migrate_char, 8);
         if (!prop)
                 goto psci_init_fail;
         psci_func.migrate = psci_migrate_64;
 
-        prop = dev_node_find_property(node, cpu_on_char, 7);
+        prop = dtb_node_find_property(node, cpu_on_char, 7);
         if (!prop)
                 goto psci_init_fail;
         psci_func.cpu_on = psci_cpu_on_64;
 
-        prop = dev_node_find_property(node, cpu_off_char, 8);
+        prop = dtb_node_find_property(node, cpu_off_char, 8);
         if (!prop)
                 goto psci_init_fail;
         psci_func.cpu_off = psci_cpu_off;
 
-        prop = dev_node_find_property(node, cpu_suspend_char, 12);
+        prop = dtb_node_find_property(node, cpu_suspend_char, 12);
         if (!prop)
                 goto psci_init_fail;
         psci_func.cpu_suspend_64 = psci_cpu_suspend_64;

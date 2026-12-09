@@ -9,7 +9,7 @@ struct gic_chip gic;
 
 struct gic_dt_driver {
         const char *compatible;
-        error_t (*bind)(struct device_node *node);
+        error_t (*bind)(struct dtb_device_node *node);
 };
 
 /*
@@ -32,7 +32,7 @@ error_t gic_probe(void)
 {
         for (const struct gic_dt_driver *drv = gic_dt_drivers; drv->compatible;
              drv++) {
-                struct device_node *node = dev_node_find_by_compatible(
+                struct dtb_device_node *node = dtb_node_find_by_compatible(
                         NULL, (char *)drv->compatible);
 
                 if (!node)

@@ -1,6 +1,6 @@
 #ifndef _RENDEZVOS_PCI_OPS_H_
 #define _RENDEZVOS_PCI_OPS_H_
-#include "pci_dev_tree.h"
+#include "dev_tree.h"
 #include "pci.h"
 
 /**
@@ -17,9 +17,9 @@ typedef struct pci_node* (*pci_scan_callback)(u8 bus, u8 device, u8 func,
 error_t pci_scan_bus(pci_scan_callback callback, u8 bus,
                      struct pci_node* parent_pci_tree_node);
 /**
- * @brief Scan from bus 0 under @p pci_root.
+ * @brief Scan from bus 0 under @p root (PCI forest root node).
  */
-error_t pci_scan_all(pci_scan_callback callback, struct pci_node* pci_root);
+error_t pci_scan_all(pci_scan_callback callback, struct pci_node* root);
 /**
  * @brief Probe each BAR size and record resources.
  * Reuses already-programmed BAR addresses; does not allocate new ones.

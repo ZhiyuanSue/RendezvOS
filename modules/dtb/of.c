@@ -6,18 +6,19 @@
 
 static const void *of_fdt;
 
-struct device_node *of_find_matching_node(struct device_node *from,
-                                          const struct of_device_id *matches,
-                                          const struct of_device_id **match_out)
+struct dtb_device_node *
+of_find_matching_node(struct dtb_device_node *from,
+                      const struct of_device_id *matches,
+                      const struct of_device_id **match_out)
 {
         const struct of_device_id *id;
-        struct device_node *node;
+        struct dtb_device_node *node;
 
         if (!matches)
                 return NULL;
 
         for (id = matches; id->compatible; id++) {
-                node = dev_node_find_by_compatible(from,
+                node = dtb_node_find_by_compatible(from,
                                                    (char *)id->compatible);
                 if (node) {
                         if (match_out)
@@ -33,7 +34,7 @@ void of_set_fdt(const void *fdt)
         of_fdt = fdt;
 }
 
-error_t of_read_reg(const struct device_node *node, int index, u64 *addr,
+error_t of_read_reg(const struct dtb_device_node *node, int index, u64 *addr,
                     u64 *size)
 {
         int parent_offset = -1;
@@ -41,9 +42,11 @@ error_t of_read_reg(const struct device_node *node, int index, u64 *addr,
         if (!node || !addr || index < 0 || !of_fdt)
                 return -E_IN_PARAM;
 
-        if (node->dev_node.parent) {
-                struct device_node *parent = container_of(
-                        node->dev_node.parent, struct device_node, dev_node);
+        if (node->dev_node.node.parent) {
+                struct dtb_device_node *parent =
+                        container_of(node->dev_node.node.parent,
+                                     struct dtb_device_node,
+                                     dev_node.node);
                 parent_offset = parent->fdt_offset;
         }
 

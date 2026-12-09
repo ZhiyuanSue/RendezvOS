@@ -4,7 +4,7 @@
 #include <arch/x86_64/io_port.h>
 #include <common/stdbool.h>
 #include <modules/log/log.h>
-#include "pci_dev_tree.h"
+#include "dev_tree.h"
 
 /* pci address reg's macros */
 #define PCI_ADDR_REG_ENABLE      ((1U) << 31)

@@ -1,8 +1,8 @@
-#ifndef _RENDEZVOS_PCI_TREE_H_
-#define _RENDEZVOS_PCI_TREE_H_
+#ifndef _RENDEZVOS_PCI_DEV_TREE_H_
+#define _RENDEZVOS_PCI_DEV_TREE_H_
 
 #include <common/types.h>
-#include <common/dsa/tree.h>
+#include <rendezvos/device/device.h>
 #define MAX_PCI_BAR_NUMBER 6
 
 struct pci_resource {
@@ -17,7 +17,7 @@ struct pci_resource {
         u64 flags;
 };
 struct pci_node {
-        struct tree_node dev_node;
+        struct device_node dev_node;
         /*id info*/
         u8 bus;
         u8 device;
@@ -45,24 +45,30 @@ struct pci_node {
         u32 pci_device_flags;
         i32 ref_count;
 };
-extern struct pci_node* pci_root;
+
+static inline struct pci_node *device_to_pci(struct device_node *dev)
+{
+        if (device_get_kind(dev) != DEV_FLAG_KIND_PCI)
+                return NULL;
+        return container_of(dev, struct pci_node, dev_node);
+}
 
 /**
  * @brief DFS print of pci_node tree (indent by @p level).
  */
-void print_pci_tree(struct pci_node* pci_parent_node, int level);
+void print_pci_tree(struct pci_node *pci_parent_node, int level);
 /**
  * @brief Find first node with matching vendor/device ids (DFS from start).
- * @param start_node if it's NULL, search from pci_root
+ * @param start_node if NULL, search from @c device_to_pci(dev_root)
  * @note On hit, increments @c ref_count (pair with pci_put_device).
  */
-struct pci_node* pci_get_device(u16 vendor_id, u16 device_id,
-                                struct pci_node* start_node);
+struct pci_node *pci_get_device(u16 vendor_id, u16 device_id,
+                                 struct pci_node *start_node);
 /**
  * @brief Drop one reference acquired by @c pci_get_device.
  */
-void pci_put_device(struct pci_node* pci_device);
-static inline void pci_tree_set_pci_bus_info(struct pci_node* pci_device,
+void pci_put_device(struct pci_node *pci_device);
+static inline void pci_tree_set_pci_bus_info(struct pci_node *pci_device,
                                              u8 primary, u8 secondary,
                                              u8 subordinate)
 {
@@ -70,11 +76,11 @@ static inline void pci_tree_set_pci_bus_info(struct pci_node* pci_device,
         pci_device->secondary = secondary;
         pci_device->subordinate = subordinate;
 }
-static inline u64 pci_resource_start(struct pci_node* pci_device, int bar_id)
+static inline u64 pci_resource_start(struct pci_node *pci_device, int bar_id)
 {
         return pci_device->bar[bar_id].start_addr;
 }
-static inline u64 pci_resource_len(struct pci_node* pci_device, int bar_id)
+static inline u64 pci_resource_len(struct pci_node *pci_device, int bar_id)
 {
         return pci_device->bar[bar_id].len;
 }

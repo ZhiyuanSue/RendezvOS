@@ -29,7 +29,7 @@ extern char *cmdline_ptr;
 extern int NR_CPU;
 cpu_id_t BSP_ID = 0;
 struct cpuinfo cpu_info = {0};
-DEFINE_PER_CPU(struct device_node*, cpu_device_node);
+DEFINE_PER_CPU(struct dtb_device_node *, cpu_device_node);
 
 /*
  * Merge user PSTATE I (from SPSR at trap entry) into live DAIF.
@@ -163,15 +163,15 @@ error_t arch_cpu_info(struct setup_info *arch_setup_info)
  * @param offset the offset from dtb
  * @param depth the tree node depth
  */
-struct device_node *build_device_tree(struct allocator *malloc,
-                                      struct device_node *parent, void *fdt,
-                                      int offset, int depth)
+struct dtb_device_node *build_device_tree(struct allocator *malloc,
+                                          struct dtb_device_node *parent,
+                                          void *fdt, int offset, int depth)
 {
         char *ch;
         struct fdt_property *prop;
         const char *property_name;
 
-        struct device_node *curr_node = NULL;
+        struct dtb_device_node *curr_node = NULL;
 
         struct property *curr_property = NULL;
         struct property *head_property = NULL;
@@ -179,9 +179,10 @@ struct device_node *build_device_tree(struct allocator *malloc,
         int property, node;
         ch = (char *)fdt + fdt_off_dt_struct(fdt) + offset + FDT_TAGSIZE;
 
-        curr_node = malloc->m_alloc(malloc, sizeof(struct device_node));
+        curr_node = malloc->m_alloc(malloc, sizeof(struct dtb_device_node));
         if (!curr_node)
                 return NULL;
+        device_set_kind(&curr_node->dev_node, DEV_FLAG_KIND_DTB);
         curr_node->name = ch;
         curr_node->property = NULL;
         curr_node->fdt_offset = offset;
@@ -189,9 +190,10 @@ struct device_node *build_device_tree(struct allocator *malloc,
                 of_set_fdt(fdt);
 
         if (parent) {
-                tree_node_insert(&parent->dev_node, &curr_node->dev_node);
+                tree_node_insert(&parent->dev_node.node,
+                                 &curr_node->dev_node.node);
         } else {
-                tree_node_insert(NULL, &curr_node->dev_node);
+                tree_node_insert(NULL, &curr_node->dev_node.node);
         }
 
         fdt_for_each_property_offset(property, fdt, offset)
@@ -241,17 +243,17 @@ static void arch_enumerate_cpus(void)
         if (NR_CPUS == 1)
                 return;
 #endif
-        struct device_node *cpu_node = dev_node_find_by_type(NULL, "cpu");
+        struct dtb_device_node *cpu_node = dtb_node_find_by_type(NULL, "cpu");
         while (cpu_node) {
                 struct property *method_prop =
-                        dev_node_find_property(cpu_node, "enable-method", 14);
+                        dtb_node_find_property(cpu_node, "enable-method", 14);
                 if (!method_prop) {
                         pr_error("[ SMP ] cpu node missing enable-method\n");
                         goto next_cpu_node;
                 }
                 char *method_str = NULL;
                 property_read_string(method_prop, &method_str);
-				if (!method_str) {
+                if (!method_str) {
                         pr_error("[ SMP ] cpu enable-method unreadable\n");
                         goto next_cpu_node;
                 }
@@ -283,7 +285,7 @@ static void arch_enumerate_cpus(void)
                 per_cpu(cpu_device_node, NR_CPU) = cpu_node;
                 NR_CPU++;
         next_cpu_node:
-                cpu_node = dev_node_find_by_type(dev_tree_get_next(cpu_node),
+                cpu_node = dtb_node_find_by_type(dtb_tree_get_next(cpu_node),
                                                  "cpu");
         }
 }
@@ -300,13 +302,14 @@ error_t arch_start_platform(struct setup_info *arch_setup_info)
         struct fdt_header *dtb_header_ptr =
                 (struct fdt_header *)(arch_setup_info
                                               ->boot_dtb_header_base_addr);
-        device_root =
+        struct dtb_device_node *dtb_root =
                 build_device_tree(malloc, NULL, (void *)dtb_header_ptr, 0, 0);
-        if (!device_root)
+        if (!dtb_root)
                 return -E_RENDEZVOS;
-        // print_device_tree(device_root);
-        struct device_node *cmdline_node =
-                dev_node_find_by_name(device_root, "chosen");
+        dev_root = &dtb_root->dev_node;
+        // print_dtb_device_tree(device_to_dtb_node(dev_root));
+        struct dtb_device_node *cmdline_node =
+                dtb_node_find_by_name(device_to_dtb_node(dev_root), "chosen");
         if (!cmdline_node) {
                 print("no input cmdline\n");
         } else {

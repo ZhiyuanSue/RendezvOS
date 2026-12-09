@@ -158,6 +158,10 @@ struct pci_node *pci_tree_build_callback(u8 bus, u8 device, u8 func,
         struct allocator *malloc = per_cpu(kallocator, BSP_ID);
         struct pci_node *pci_device_node =
                 malloc->m_alloc(malloc, sizeof(struct pci_node));
+        if (!pci_device_node)
+                return NULL;
+
+        device_set_kind(&pci_device_node->dev_node, DEV_FLAG_KIND_PCI);
 
         /*set bus device func info*/
         pci_device_node->bus = bus;
@@ -199,8 +203,15 @@ error_t arch_start_platform(struct setup_info *arch_setup_info)
         if (e != REND_SUCCESS)
                 goto arch_start_platform_error;
         /*alloc a pci root node without any info*/
-        pci_root = malloc->m_alloc(malloc, sizeof(struct pci_node));
-        e = pci_scan_all(pci_tree_build_callback, pci_root);
+        struct pci_node *pci_root_node =
+                malloc->m_alloc(malloc, sizeof(struct pci_node));
+        if (!pci_root_node) {
+                e = -E_RENDEZVOS;
+                goto arch_start_platform_error;
+        }
+        device_set_kind(&pci_root_node->dev_node, DEV_FLAG_KIND_PCI);
+        dev_root = &pci_root_node->dev_node;
+        e = pci_scan_all(pci_tree_build_callback, pci_root_node);
 arch_start_platform_error:
         return e;
 }

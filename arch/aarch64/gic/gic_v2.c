@@ -250,7 +250,7 @@ static const struct gic_chip gic_v2_chip = {
         .nr_spi = gic_v2_nr_spi,
 };
 
-error_t gic_v2_bind(struct device_node *node)
+error_t gic_v2_bind(struct dtb_device_node *node)
 {
         u64 dist_base, dist_len, cpu_base, cpu_len;
 

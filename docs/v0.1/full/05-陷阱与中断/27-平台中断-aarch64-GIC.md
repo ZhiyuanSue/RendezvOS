@@ -391,7 +391,7 @@ GICv2 最多按 8 个 core 来理解 SGI 的 CPUID 字段；同一 SGI 号可以
 
 ### 6.3 `compatible`（`gic_probe` 表）
 
-`gic.c` 按表依次 `dev_node_find_by_compatible`：**先**常见 GICv2（`arm,cortex-a15-gic` / `a7` / `a9` / `gic-400` / `arm11mp-gic`），**再** `arm,gic-v3`（识别但 `gic_v3_bind` 返回失败——v0.1 无真驱动）。**bind 失败则清 `gic` 并继续下一表项**；全部失败 → `-E_REND_NOFOUND`。`arch_start_platform` 检查返回值。
+`gic.c` 按表依次 `dtb_node_find_by_compatible`：**先**常见 GICv2（`arm,cortex-a15-gic` / `a7` / `a9` / `gic-400` / `arm11mp-gic`），**再** `arm,gic-v3`（识别但 `gic_v3_bind` 返回失败——v0.1 无真驱动）。**bind 失败则清 `gic` 并继续下一表项**；全部失败 → `-E_REND_NOFOUND`。`arch_start_platform` 检查返回值。
 
 ---
 

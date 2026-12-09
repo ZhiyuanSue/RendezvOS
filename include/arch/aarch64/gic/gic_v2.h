@@ -138,6 +138,6 @@ struct gic_virtual_interface {
  * (including @c version). Does not program the distributor / CPU interface —
  * that is @c gic.init_distributor / @c gic.init_cpu_interface.
  */
-error_t gic_v2_bind(struct device_node *node);
+error_t gic_v2_bind(struct dtb_device_node *node);
 
 #endif /* _RENDEZVOS_GIC_V2_H_ */

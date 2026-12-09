@@ -88,9 +88,11 @@ error_t pci_scan_bus(pci_scan_callback callback, u8 bus,
                                              &header,
                                              common,
                                              parent_pci_tree_node);
+                if (!pci_device)
+                        continue;
 
-                tree_node_insert(&parent_pci_tree_node->dev_node,
-                                 &pci_device->dev_node);
+                tree_node_insert(&parent_pci_tree_node->dev_node.node,
+                                 &pci_device->dev_node.node);
 
                 if (common->header_type & 0x80) {
                         for (int func = 1; func < PCI_MAX_FUNCTION; func++) {
@@ -103,24 +105,26 @@ error_t pci_scan_bus(pci_scan_callback callback, u8 bus,
                                                 &header,
                                                 common,
                                                 parent_pci_tree_node);
+                                        if (!pci_device)
+                                                continue;
                                         tree_node_insert(
-                                                &parent_pci_tree_node->dev_node,
-                                                &pci_device->dev_node);
+                                                &parent_pci_tree_node->dev_node.node,
+                                                &pci_device->dev_node.node);
                                 }
                         }
                 }
         }
         return 0;
 }
-error_t pci_scan_all(pci_scan_callback callback, struct pci_node *pci_root)
+error_t pci_scan_all(pci_scan_callback callback, struct pci_node *root)
 {
         next_bus_number = 1;
         recursion_depth = 0;
         /*we only scan the bus 0 and other bus will be scanned from bus 0*/
-        pci_scan_bus(callback, 0, pci_root);
+        pci_scan_bus(callback, 0, root);
 
         print("[    PCI start    ]\n");
-        print_pci_tree(pci_root, 1);
+        print_pci_tree(root, 1);
         print("[    PCI end    ]\n");
         return 0;
 }

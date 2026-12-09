@@ -443,7 +443,7 @@ v0.1/full/
 
 职责：PCI 扫描、config 访问、设备树
 
-源码：`modules/pci/pci_ops.c` · `modules/pci/pci_dev_tree.c` · `include/modules/pci/pci.h` · `include/modules/pci/pci_ops.h` · `include/modules/pci/pci_dev_tree.h`
+源码：`modules/pci/pci_ops.c` · `modules/pci/dev_tree.c` · `include/modules/pci/pci.h` · `include/modules/pci/pci_ops.h` · `include/modules/pci/dev_tree.h`
 
 ---
 
