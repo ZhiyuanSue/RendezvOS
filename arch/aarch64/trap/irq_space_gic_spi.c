@@ -7,14 +7,14 @@
 /* Sole SPI space for formula delivery / arch_irq_entry_from_local. */
 static struct irq_space *gic_spi_space;
 
-/* global_irq_id == SPI index (base 0): INTID from dense priv[] index. */
+/* global_irq_id == INTID; base = GIC_SPI_START; priv[INTID - base]. */
 static u32 gic_spi_space_entry_intid(const struct arch_global_irq *entry)
 {
         const struct arch_global_irq *entries =
                 (const struct arch_global_irq *)entry->space->priv;
 
-        return gic_spi_intid((u32)((size_t)(entry - entries)
-                                   + entry->space->global_irq_id_base));
+        return (u32)((size_t)(entry - entries)
+                     + entry->space->global_irq_id_base);
 }
 
 static error_t gic_spi_space_enable(struct arch_global_irq *entry,
@@ -60,14 +60,13 @@ gic_spi_space_lookup_global_irq_id(struct irq_space *space,
 struct arch_global_irq *gic_spi_entry_from_local(cpu_id_t cpu_id,
                                                 local_irq_id_t local_irq_id)
 {
-        size_t hw_irq;
         global_irq_id_t global_irq_id;
 
         (void)cpu_id;
         if (!gic_spi_space)
                 return NULL;
-        hw_irq = AARCH64_TRAP_ID_TO_IRQ(local_irq_id);
-        global_irq_id = (global_irq_id_t)(hw_irq - (size_t)GIC_SPI_START);
+        global_irq_id =
+                (global_irq_id_t)AARCH64_TRAP_ID_TO_IRQ(local_irq_id);
         return gic_spi_space_lookup_global_irq_id(gic_spi_space, global_irq_id);
 }
 
@@ -75,14 +74,12 @@ static local_irq_id_t gic_spi_space_choose_local(struct irq_space *space,
                                                  global_irq_id_t global_irq_id,
                                                  cpu_id_t cpu_id)
 {
-        size_t hw_irq;
-
         (void)space;
-        (void)cpu_id; /* alloc already validated */
-        hw_irq = (size_t)global_irq_id + (size_t)GIC_SPI_START;
-        if (hw_irq > (size_t)GIC_SPI_END)
+        (void)cpu_id;
+        if (global_irq_id < (global_irq_id_t)GIC_SPI_START
+            || global_irq_id > (global_irq_id_t)GIC_SPI_END)
                 return IRQ_LOCAL_ID_INVALID;
-        return (local_irq_id_t)AARCH64_IRQ_TO_TRAP_ID(hw_irq);
+        return (local_irq_id_t)AARCH64_IRQ_TO_TRAP_ID(global_irq_id);
 }
 
 static bool gic_spi_space_bind_local(struct irq_space *space, cpu_id_t cpu_id,
@@ -136,7 +133,7 @@ error_t irq_space_gic_spi_register(void)
 
         irq_space_common_init(space);
         space->priv = entries;
-        space->global_irq_id_base = 0;
+        space->global_irq_id_base = (global_irq_id_t)GIC_SPI_START;
         space->nr_global_irq_id = nr_spi;
         space->lookup_global_irq_id = gic_spi_space_lookup_global_irq_id;
         space->choose_local = gic_spi_space_choose_local;

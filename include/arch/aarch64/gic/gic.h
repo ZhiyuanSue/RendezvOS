@@ -31,7 +31,7 @@
 #define GIC_EXTRA_NR_INTID \
         ((u32)GIC_EXTRA_INTID_END - (u32)GIC_EXTRA_INTID_START + 1u)
 #define GIC_SPURIOUS_INTID GIC_EXTRA_INTID_END
-#define GIC_EXTRA_GID_BASE GIC_NR_SPI_DEFAULT
+#define GIC_EXTRA_GID_BASE ((u32)GIC_SPI_END + 1u)
 
 /*
  * GIC Device Tree interrupt specifier (#interrupt-cells = 3):
@@ -126,11 +126,6 @@ extern struct gic_chip gic;
  *         A failed bind clears @c gic and tries the next table entry.
  */
 error_t gic_probe(void);
-
-static inline u32 gic_spi_intid(u32 spi_index)
-{
-        return (u32)GIC_SPI_START + spi_index;
-}
 
 static inline bool gic_is_sgi(u32 irq_num)
 {

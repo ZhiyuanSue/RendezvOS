@@ -13,7 +13,7 @@
 /*
  * Arch piece of irq_space: software ids vs GIC INTID (macros above).
  *
- * Today's SPI space: global_irq_id == SPI index (base 0).
+ * SPI space: global_irq_id == INTID (base @c GIC_SPI_START).
  */
 #define ARCH_IRQ_INTID_IPI   GIC_SGI_START /* 0 */
 #define ARCH_IRQ_ID_IPI      AARCH64_IRQ_TO_TRAP_ID(ARCH_IRQ_INTID_IPI)

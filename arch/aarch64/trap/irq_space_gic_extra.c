@@ -12,7 +12,7 @@
  *
  * global_irq_id = GIC_EXTRA_GID_BASE + cpu * GIC_EXTRA_NR_INTID
  *                 + (intid - GIC_EXTRA_INTID_START)
- * GIC_EXTRA_GID_BASE == GIC_NR_SPI_DEFAULT (ceiling after max SPI; HW may use fewer).
+ * GIC_EXTRA_GID_BASE == GIC_SPI_END+1 (after SPI INTID gids).
  */
 
 extern int NR_CPU;
