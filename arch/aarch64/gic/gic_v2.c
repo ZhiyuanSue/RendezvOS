@@ -2,13 +2,12 @@
 #include <arch/aarch64/sync/barrier.h>
 #include <common/bit.h>
 #include <common/stddef.h>
+#include <modules/dtb/dev_tree.h>
 #include <modules/dtb/dtb.h>
-#include <modules/dtb/of.h>
+#include <modules/dtb/dtb_ops.h>
 #include <modules/log/log.h>
+#include <rendezvos/device/device.h>
 #include <rendezvos/limits.h>
-#include <rendezvos/mm/vmm.h>
-#include <rendezvos/mm/map_handler.h>
-#include <rendezvos/smp/percpu.h>
 
 /* Private GICv2 MMIO; public surface is @c struct gic_chip gic. */
 static struct gic_distributor *gicd_v2;
@@ -16,19 +15,6 @@ static struct gic_cpu_interface *gicc_v2;
 /* SPI count from GICD_TYPER; set in init_distributor before irq_space register.
  * and default is max(1019-32)*/
 static u32 gic_v2_hw_nr_spi = GIC_NR_SPI_DEFAULT;
-
-static void map_gic_range(u64 phy_base, u64 len)
-{
-        for (paddr base = phy_base; base < phy_base + len; base += PAGE_SIZE) {
-                map(per_cpu(current_vspace, BSP_ID),
-                    PPN(base),
-                    VPN(KERNEL_PHY_TO_VIRT(base)),
-                    3,
-                    PAGE_ENTRY_DEVICE | PAGE_ENTRY_GLOBAL | PAGE_ENTRY_READ
-                            | PAGE_ENTRY_VALID | PAGE_ENTRY_WRITE,
-                    &per_cpu(Map_Handler, BSP_ID));
-        }
-}
 
 static void gicd_v2_unmask_irq(u32 irq_num)
 {
@@ -252,21 +238,25 @@ static const struct gic_chip gic_v2_chip = {
 
 error_t gic_v2_bind(struct dtb_device_node *node)
 {
-        u64 dist_base, dist_len, cpu_base, cpu_len;
+        struct dev_mmio *gicd, *gicc;
 
         if (!node)
                 return -E_IN_PARAM;
 
-        if (of_read_reg(node, 0, &dist_base, &dist_len) != REND_SUCCESS
-            || of_read_reg(node, 1, &cpu_base, &cpu_len) != REND_SUCCESS) {
-                print("[ GIC ] GICv2 node missing or bad reg\n");
+        if (device_prepare(&node->dev_node, 0) != REND_SUCCESS) {
+                print("[ GIC ] GICv2 node missing or bad reg/map\n");
                 return -E_RENDEZVOS;
         }
 
-        map_gic_range(dist_base, dist_len);
-        map_gic_range(cpu_base, cpu_len);
-        gicd_v2 = (struct gic_distributor *)KERNEL_PHY_TO_VIRT(dist_base);
-        gicc_v2 = (struct gic_cpu_interface *)KERNEL_PHY_TO_VIRT(cpu_base);
+        gicd = device_get_mmio(&node->dev_node, 0);
+        gicc = device_get_mmio(&node->dev_node, 1);
+        if (!gicd || !gicc) {
+                print("[ GIC ] GICv2 needs distributor + cpuiface reg\n");
+                return -E_RENDEZVOS;
+        }
+
+        gicd_v2 = (struct gic_distributor *)gicd->vaddr;
+        gicc_v2 = (struct gic_cpu_interface *)gicc->vaddr;
 
         gic = gic_v2_chip;
         return REND_SUCCESS;

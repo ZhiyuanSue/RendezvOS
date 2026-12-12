@@ -7,6 +7,45 @@
 
 struct gic_chip gic;
 
+error_t gic_dt_route_irq(u32 type, u32 irq_id_within_type, u32 flags,
+                         u32 *intid_out, enum irq_trigger *trigger_out,
+                         enum irq_polarity *polarity_out)
+{
+        u32 intid, trigger_bits;
+
+        if (!intid_out)
+                return -E_IN_PARAM;
+
+        if (type == GIC_DT_TYPE_SPI)
+                intid = (u32)GIC_SPI_START + irq_id_within_type;
+        else if (type == GIC_DT_TYPE_PPI)
+                intid = (u32)GIC_PPI_START + irq_id_within_type;
+        else
+                return -E_RENDEZVOS;
+
+        *intid_out = intid;
+
+        trigger_bits = flags & GIC_DT_IRQ_TRIGGER_MASK;
+        if (trigger_bits
+            & (GIC_DT_IRQ_EDGE_RISING | GIC_DT_IRQ_EDGE_FALLING)) {
+                if (trigger_out)
+                        *trigger_out = IRQ_TRIGGER_EDGE;
+                if (polarity_out)
+                        *polarity_out =
+                                (trigger_bits & GIC_DT_IRQ_EDGE_FALLING) ?
+                                        IRQ_POLARITY_ACTIVE_LOW :
+                                        IRQ_POLARITY_ACTIVE_HIGH;
+        } else {
+                if (trigger_out)
+                        *trigger_out = IRQ_TRIGGER_LEVEL;
+                if (polarity_out)
+                        *polarity_out = (trigger_bits & GIC_DT_IRQ_LEVEL_LOW) ?
+                                                IRQ_POLARITY_ACTIVE_LOW :
+                                                IRQ_POLARITY_ACTIVE_HIGH;
+        }
+        return REND_SUCCESS;
+}
+
 struct gic_dt_driver {
         const char *compatible;
         error_t (*bind)(struct dtb_device_node *node);

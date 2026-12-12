@@ -2,8 +2,10 @@
 #define _RENDEZVOS_PCI_DEV_TREE_H_
 
 #include <common/types.h>
-#include <rendezvos/device/device.h>
+#include <rendezvos/device/device_types.h>
 #define MAX_PCI_BAR_NUMBER 6
+
+extern const struct device_ops pci_device_ops;
 
 struct pci_resource {
         u64 start_addr;
@@ -48,7 +50,7 @@ struct pci_node {
 
 static inline struct pci_node *device_to_pci(struct device_node *dev)
 {
-        if (device_get_kind(dev) != DEV_FLAG_KIND_PCI)
+        if (!dev || dev->ops != &pci_device_ops)
                 return NULL;
         return container_of(dev, struct pci_node, dev_node);
 }

@@ -27,7 +27,7 @@ get_mem_prop_and_insert_regions(const void *fdt, int node, int parent,
                                          property_types_addr,
                                          &addr,
                                          &mem_len)
-                            == REND_SUCCESS;
+                            == 0;
              index++) {
                 print("[ Phy_Mem\t@\t< 0x%lx , 0x%lx >]\n",
                       addr,

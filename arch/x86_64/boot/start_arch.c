@@ -14,6 +14,7 @@
 #include <modules/acpi/acpi.h>
 #include <modules/pci/pci_ops.h>
 #include <arch/x86_64/sync/tlb.h>
+#include <rendezvos/device/device.h>
 #include <rendezvos/smp/cpu_topology.h>
 #include <rendezvos/smp/ipi.h>
 #include <rendezvos/smp/percpu.h>
@@ -161,7 +162,7 @@ struct pci_node *pci_tree_build_callback(u8 bus, u8 device, u8 func,
         if (!pci_device_node)
                 return NULL;
 
-        device_set_kind(&pci_device_node->dev_node, DEV_FLAG_KIND_PCI);
+        pci_device_node->dev_node.ops = &pci_device_ops;
 
         /*set bus device func info*/
         pci_device_node->bus = bus;
@@ -209,7 +210,7 @@ error_t arch_start_platform(struct setup_info *arch_setup_info)
                 e = -E_RENDEZVOS;
                 goto arch_start_platform_error;
         }
-        device_set_kind(&pci_root_node->dev_node, DEV_FLAG_KIND_PCI);
+        pci_root_node->dev_node.ops = &pci_device_ops;
         dev_root = &pci_root_node->dev_node;
         e = pci_scan_all(pci_tree_build_callback, pci_root_node);
 arch_start_platform_error:

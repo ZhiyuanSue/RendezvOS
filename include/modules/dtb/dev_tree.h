@@ -11,8 +11,9 @@
 #define _RENDEZVOS_DTB_DEV_TREE_H_
 
 #include <common/types.h>
-#include <rendezvos/device/device.h>
-#include <rendezvos/error.h>
+#include <rendezvos/device/device_types.h>
+
+extern const struct device_ops dtb_device_ops;
 
 struct dtb_device_node {
         struct device_node dev_node;
@@ -23,7 +24,7 @@ struct dtb_device_node {
 
 static inline struct dtb_device_node *device_to_dtb_node(struct device_node *dev)
 {
-        if (device_get_kind(dev) != DEV_FLAG_KIND_DTB)
+        if (!dev || dev->ops != &dtb_device_ops)
                 return NULL;
         return container_of(dev, struct dtb_device_node, dev_node);
 }

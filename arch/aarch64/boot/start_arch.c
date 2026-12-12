@@ -6,11 +6,13 @@
 #include <arch/aarch64/gic/gic.h>
 #include <common/endianness.h>
 #include <common/mm.h>
+#include <modules/dtb/dev_tree.h>
 #include <modules/dtb/dtb.h>
-#include <modules/dtb/of.h>
+#include <modules/dtb/dtb_ops.h>
 #include <modules/dtb/print_property.h>
 #include <modules/log/log.h>
 #include <arch/aarch64/psci/psci.h>
+#include <rendezvos/device/device.h>
 #include <rendezvos/error.h>
 #include <rendezvos/smp/cpu_topology.h>
 #include <rendezvos/smp/ipi.h>
@@ -182,12 +184,12 @@ struct dtb_device_node *build_device_tree(struct allocator *malloc,
         curr_node = malloc->m_alloc(malloc, sizeof(struct dtb_device_node));
         if (!curr_node)
                 return NULL;
-        device_set_kind(&curr_node->dev_node, DEV_FLAG_KIND_DTB);
+        curr_node->dev_node.ops = &dtb_device_ops;
         curr_node->name = ch;
         curr_node->property = NULL;
         curr_node->fdt_offset = offset;
         if (!parent)
-                of_set_fdt(fdt);
+                dtb_set_fdt(fdt);
 
         if (parent) {
                 tree_node_insert(&parent->dev_node.node,
@@ -263,7 +265,7 @@ static void arch_enumerate_cpus(void)
                         goto next_cpu_node;
                 }
                 u64 reg_val;
-                if (of_read_reg(cpu_node, 0, &reg_val, NULL) != REND_SUCCESS) {
+                if (dtb_read_reg(cpu_node, 0, &reg_val, NULL) != 0) {
                         pr_error(
                                 "[ SMP ] cannot read reg property in cpu node\n");
                         goto next_cpu_node;

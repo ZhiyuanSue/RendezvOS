@@ -30,7 +30,7 @@ error_t pci_scan_bar(struct pci_node* pci_dev, const pci_header_t* hdr);
  * @brief Copy Interrupt Pin/Line from @p hdr into @p pci_dev.
  *
  * Pin 0 (no INTx) forces Line to 0xff so platform route can reject on Line
- * alone. Line→GSI route stays platform (x86: @c madt_irq_route ).
+ * alone. Line to hwirq is not this module's work, it's platform's .
  */
 void pci_read_irq_from_header(struct pci_node* pci_dev,
                               const pci_header_t* hdr);

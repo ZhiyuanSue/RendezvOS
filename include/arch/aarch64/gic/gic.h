@@ -5,7 +5,7 @@
 #include <common/stdbool.h>
 #include <rendezvos/error.h>
 #include <rendezvos/smp/cpu_id.h>
-#include <rendezvos/trap/trap_common.h> /* enum irq_trigger */
+#include <common/irq_attr.h>
 
 /*
  * Common GIC surface for trap / boot (@c struct gic_chip gic).
@@ -126,6 +126,13 @@ extern struct gic_chip gic;
  *         A failed bind clears @c gic and tries the next table entry.
  */
 error_t gic_probe(void);
+
+/**
+ * Decode one GIC DT 3-cell specifier (type, irq, flags) to INTID .
+ */
+error_t gic_dt_route_irq(u32 type, u32 irq_within_type, u32 flags,
+                         u32 *intid_out, enum irq_trigger *trigger_out,
+                         enum irq_polarity *polarity_out);
 
 static inline bool gic_is_sgi(u32 irq_num)
 {

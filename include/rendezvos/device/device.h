@@ -1,34 +1,31 @@
 #ifndef _RENDEZVOS_DEVICE_H_
 #define _RENDEZVOS_DEVICE_H_
 
-#include <common/bit.h>
-#include <common/dsa/tree.h>
-#include <common/types.h>
-#include "dev_res.h"
+#include <rendezvos/device/device_types.h>
+#include <rendezvos/error.h>
+#include <rendezvos/trap/irq_space_common.h>
 
-struct device_node {
-        struct tree_node node;
-#define DEV_FLAG_KIND_MASK 0xfu
-#define DEV_FLAG_KIND_NONE 0u
-#define DEV_FLAG_KIND_PCI  1u
-#define DEV_FLAG_KIND_DTB  2u
-        u32 flags;
-        struct dev_res *res;
-};
+struct trap_frame;
 
 extern struct device_node *dev_root;
 
-static inline u32 device_get_kind(const struct device_node *dev)
-{
-        return dev ? (dev->flags & DEV_FLAG_KIND_MASK) : DEV_FLAG_KIND_NONE;
-}
+error_t device_prepare(struct device_node *dev, u32 irq_index);
 
-static inline void device_set_kind(struct device_node *dev, u32 kind)
-{
-        if (!dev)
-                return;
-        dev->flags = clear_mask_u32(dev->flags, DEV_FLAG_KIND_MASK);
-        dev->flags = set_mask_u32(dev->flags, kind & DEV_FLAG_KIND_MASK);
-}
+error_t device_unprepare(struct device_node *dev);
+
+struct dev_mmio *device_get_mmio(struct device_node *dev, u32 index);
+
+/**
+ * @brief Claim + ISR + unmask on **this** CPU (affinity = current).
+ * Requires prior @c device_prepare. No interrupt → @c -E_REND_NOFOUND.
+ */
+error_t device_request_irq(struct device_node *dev,
+                           void (*handler)(struct trap_frame *tf), u64 irq_attr,
+                           local_irq_id_t *local_out);
+
+/**
+ * @brief Mask + free the claim. Must run on the owning CPU.
+ */
+error_t device_release_irq(struct device_node *dev, local_irq_id_t local);
 
 #endif /* _RENDEZVOS_DEVICE_H_ */

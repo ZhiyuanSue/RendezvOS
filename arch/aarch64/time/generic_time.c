@@ -2,11 +2,10 @@
 #include <arch/aarch64/gic/gic.h>
 #include <arch/aarch64/sync/barrier.h>
 #include <arch/aarch64/trap/trap.h>
-#include <common/string.h>
 #include <modules/dtb/dev_tree.h>
-#include <modules/dtb/of.h>
-#include <modules/dtb/property.h>
+#include <modules/dtb/dtb_ops.h>
 #include <modules/log/log.h>
+#include <rendezvos/device/device.h>
 #include <rendezvos/system/panic.h>
 #include <rendezvos/time.h>
 u64 time_irq_cycle;
@@ -14,7 +13,7 @@ u64 timer_freq;
 
 static u32 timer_irq_num; /* 0 = not probed; IRQ trap ids are ≥ 64 */
 
-static const struct of_device_id arch_timer_of_match[] = {
+static const struct dtb_device_id arch_timer_dtb_match[] = {
         {.compatible = "arm,armv8-timer"},
         {/*sentinel*/},
 };
@@ -24,42 +23,27 @@ static const struct of_device_id arch_timer_of_match[] = {
  */
 u32 arch_get_timer_irq_num(bool is_bsp)
 {
-        const struct of_device_id *match;
-        const char *irq_prop_name;
+        const struct dtb_device_id *match;
         struct dtb_device_node *node;
-        struct property *prop;
-        u32 cells[12];
-        u32 cell0, n_cells, type, ppi, intid;
-
+        struct device_node *dev_node;
         if (timer_irq_num)
                 return timer_irq_num;
 
         if (!is_bsp)
                 goto fail;
 
-        node = of_find_matching_node(NULL, arch_timer_of_match, &match);
+        node = dtb_find_matching_node(NULL, arch_timer_dtb_match, &match);
         if (!node || !match)
                 goto fail;
 
-        /* Binding order: pick non-secure physical (CNTP). */
-        cell0 = ARCH_TIMER_NS_PHYS * 3u;
-        n_cells = cell0 + 3u;
-
-        irq_prop_name = property_types[PROPERTY_TYPE_INTERRUPT].property_string;
-        prop = dtb_node_find_property(
-                node, (char *)irq_prop_name, (int)strlen(irq_prop_name));
-        if (!prop || prop->len < (int)(n_cells * sizeof(u32)))
+        dev_node = &node->dev_node;
+        error_t err = device_prepare(dev_node, ARCH_TIMER_NS_PHYS);
+        if (err != REND_SUCCESS)
                 goto fail;
 
-        if (property_read_u32_arr(prop, cells, (int)n_cells))
+        if (!dev_node->res)
                 goto fail;
-
-        type = cells[cell0];
-        ppi = cells[cell0 + 1];
-        if (type != GIC_DT_TYPE_PPI)
-                goto fail;
-
-        intid = GIC_PPI_START + ppi;
+        hwirq_t intid = dev_node->res->irq.hwirq;
         if (!gic_is_ppi(intid))
                 goto fail;
 

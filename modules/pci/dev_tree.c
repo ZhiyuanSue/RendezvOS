@@ -1,5 +1,6 @@
 #include <modules/pci/dev_tree.h>
 #include <modules/log/log.h>
+#include <rendezvos/device/device.h>
 
 void print_pci_tree(struct pci_node *pci_parent_node, int level)
 {

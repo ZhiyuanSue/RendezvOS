@@ -10,7 +10,7 @@
 #include <common/string.h>
 #include <common/align.h>
 #include <common/stddef.h>
-#include <rendezvos/error.h>
+#include <common/types.h>
 
 int fdt_check_header(const void *fdt);
 const void *fdt_offset_ptr(const void *fdt, int offset, unsigned int len);
@@ -36,7 +36,7 @@ struct fdt_property *fdt_get_property(const void *fdt, int nodeoffset,
  * use @p parent_offset (-1 → Spec defaults 2/1). At most two cells per field
  * fold into a @c u64.
  *
- * @return @c REND_SUCCESS, or a negative error
+ * @return 0 on success, -1 on failure
  */
 error_t fdt_read_reg(const void *fdt, int nodeoffset, int parent_offset,
                      int index, struct property_type *property_types_addr,

@@ -80,7 +80,7 @@ static struct pci_node *simple_print_callback(u8 bus, u8 device, u8 func,
                 pr_error("pci test: cannot alloc pci_node\n");
                 return NULL;
         }
-        device_set_kind(&pci_device_node->dev_node, DEV_FLAG_KIND_PCI);
+        pci_device_node->dev_node.ops = &pci_device_ops;
         pci_device_node->bus = bus;
         pci_device_node->device = device;
         pci_device_node->func = func;
@@ -107,7 +107,7 @@ int test_pci_scan(void)
                 pr_error("pci test: cannot alloc root node\n");
                 return -E_REND_TEST;
         }
-        device_set_kind(&root->dev_node, DEV_FLAG_KIND_PCI);
+        root->dev_node.ops = &pci_device_ops;
         return pci_scan_all(simple_print_callback, root);
 #else
         return REND_SUCCESS;

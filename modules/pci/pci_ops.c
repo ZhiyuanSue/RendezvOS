@@ -108,7 +108,8 @@ error_t pci_scan_bus(pci_scan_callback callback, u8 bus,
                                         if (!pci_device)
                                                 continue;
                                         tree_node_insert(
-                                                &parent_pci_tree_node->dev_node.node,
+                                                &parent_pci_tree_node->dev_node
+                                                         .node,
                                                 &pci_device->dev_node.node);
                                 }
                         }
@@ -339,3 +340,81 @@ error_t pci_disable_resources(struct pci_node *pci_device)
         pci_power_down(pci_device);
         return 0;
 }
+
+/* @p dev->res already allocated by caller. */
+static error_t pci_ops_fill(struct device_node *dev, u32 irq_index)
+{
+        struct pci_node *pci = device_to_pci(dev);
+        struct dev_res *res;
+        struct dev_irq *irq;
+        int i;
+        u32 n_mem = 0;
+
+        (void)irq_index;
+        if (!pci || !dev->res)
+                return -1;
+
+        res = dev->res;
+
+        for (i = 0; i < MAX_PCI_BAR_NUMBER; i++) {
+                paddr bar_phys;
+
+                if (!(pci->bar[i].flags & PCI_RESOURCE_EXIST)
+                    || !(pci->bar[i].flags & PCI_RESOURCE_MEM)
+                    || !pci->bar[i].len)
+                        continue;
+
+                if (pci->bar[i].flags & PCI_RESOURCE_MEM_64)
+                        bar_phys = (paddr)(pci->bar[i].start_addr & ~0xfull);
+                else
+                        bar_phys = (paddr)(pci->bar[i].start_addr
+                                           & (u64)PCI_BASE_ADDRESS_MEM_MASK);
+                res->mmios[i].paddr = bar_phys;
+                res->mmios[i].len = pci->bar[i].len;
+                res->mmios[i].vaddr = 0;
+                n_mem++;
+        }
+        if (!n_mem)
+                return -1;
+        /* Sparse BAR slots: empty early BARs, later ones may exist. */
+        res->n_mmio = MAX_PCI_BAR_NUMBER;
+
+        irq = &res->irq;
+        irq->hwirq = DEV_HWIRQ_INVALID;
+        irq->trigger = IRQ_TRIGGER_LEVEL;
+        irq->polarity = IRQ_POLARITY_ACTIVE_LOW;
+
+        if (pci->interrupt_pin == 0 || pci->interrupt_line == 0xff)
+                return 0;
+
+        irq->hwirq = (hwirq_t)pci->interrupt_line;
+        return 0;
+}
+
+static error_t pci_ops_enable_hw(struct device_node *dev)
+{
+        struct pci_node *pci = device_to_pci(dev);
+
+        if (!pci)
+                return -1;
+        if (pci_enable_resources(pci) != 0)
+                return -1;
+        return 0;
+}
+
+static error_t pci_ops_disable_hw(struct device_node *dev)
+{
+        struct pci_node *pci = device_to_pci(dev);
+
+        if (!pci)
+                return -1;
+        if (pci_disable_resources(pci) != 0)
+                return -1;
+        return 0;
+}
+
+const struct device_ops pci_device_ops = {
+        .fill = pci_ops_fill,
+        .enable_hw = pci_ops_enable_hw,
+        .disable_hw = pci_ops_disable_hw,
+};

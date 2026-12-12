@@ -361,30 +361,30 @@ error_t fdt_read_reg(const void *fdt, int offset, int parent_offset, int index,
                      u64 *size)
 {
         if (!fdt || !addr || !property_types_addr || offset < 0 || index < 0)
-                return -E_IN_PARAM;
+                return -1;
 
         struct fdt_property *prop = fdt_get_property(
                 fdt,
                 offset,
                 property_types_addr[PROPERTY_TYPE_REG].property_string);
         if (!prop)
-                return -E_RENDEZVOS;
+                return -1;
 
         u32 addr_cells =
                 fdt_read_addr_cells(fdt, parent_offset, property_types_addr);
         u32 size_cells =
                 fdt_read_size_cells(fdt, parent_offset, property_types_addr);
         if (addr_cells == 0 || addr_cells > 2 || size_cells > 2)
-                return -E_RENDEZVOS;
+                return -1;
 
         u32 entry_cells = addr_cells + size_cells;
         if (entry_cells == 0 || entry_cells > 4)
-                return -E_RENDEZVOS;
+                return -1;
 
         int off = index * (int)entry_cells;
         u32 reg_len = SWAP_ENDIANNESS_32(prop->len);
         if (reg_len < (u32)(off + (int)entry_cells) * sizeof(u32))
-                return -E_RENDEZVOS;
+                return -1;
 
         const u32 *src = (const u32 *)prop->data + off;
         *addr = fdt_read_number(src, addr_cells);
@@ -392,7 +392,7 @@ error_t fdt_read_reg(const void *fdt, int offset, int parent_offset, int index,
                 *size = size_cells ?
                                 fdt_read_number(src + addr_cells, size_cells) :
                                 0;
-        return REND_SUCCESS;
+        return 0;
 }
 
 struct fdt_property *
