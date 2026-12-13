@@ -5,8 +5,7 @@
 #include <rendezvos/error.h>
 #include <rendezvos/limits.h>
 #include <rendezvos/mm/mm_kernel_utils.h>
-#include <rendezvos/mm/vmm.h>
-#include <rendezvos/smp/percpu.h>
+#include <rendezvos/mm/pmm.h>
 
 struct ioapic *ioapics;
 size_t nr_ioapics;
@@ -81,19 +80,13 @@ static error_t ioapic_probe_all(void)
         const ENTRY_FLAGS_t ioapic_flags =
                 PAGE_ENTRY_UNCACHED | PAGE_ENTRY_GLOBAL | PAGE_ENTRY_READ
                 | PAGE_ENTRY_VALID | PAGE_ENTRY_WRITE;
-        struct VSpace *vs = per_cpu(current_vspace, BSP_ID);
-        struct map_handler *handler = &per_cpu(Map_Handler, BSP_ID);
         error_t error;
 
         for (size_t i = 0; i < nr_ioapics; i++) {
                 struct ioapic *ioapic_entry = &ioapics[i];
 
                 error = ensure_kernel_identity_range(
-                        vs,
-                        ioapic_entry->mmio_phy_base,
-                        PAGE_SIZE,
-                        ioapic_flags,
-                        handler);
+                        ioapic_entry->mmio_phy_base, PAGE_SIZE, ioapic_flags);
                 if (error != REND_SUCCESS) {
                         print("[ IOAPIC ] ERROR: ensure map id %u failed\n",
                               ioapic_entry->ioapic_id);

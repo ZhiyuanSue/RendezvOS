@@ -3,10 +3,8 @@
 #include <common/string.h>
 #include <rendezvos/device/device.h>
 #include <rendezvos/mm/allocator.h>
-#include <rendezvos/mm/map_handler.h>
 #include <rendezvos/mm/mm_kernel_utils.h>
 #include <rendezvos/mm/pmm.h>
-#include <rendezvos/mm/vmm.h>
 #include <rendezvos/smp/percpu.h>
 #include <rendezvos/trap/trap.h>
 
@@ -71,8 +69,10 @@ static error_t device_fill(struct device_node *dev, u32 irq_index)
 
         if (dev->ops->enable_hw) {
                 err = dev->ops->enable_hw(dev);
-                if (err != REND_SUCCESS)
+                if (err != REND_SUCCESS) {
+                        (void)device_unprepare(dev);
                         return err;
+                }
         }
         return REND_SUCCESS;
 }
@@ -83,19 +83,16 @@ static error_t device_map_mmio(paddr phys, u64 len, struct dev_mmio *out)
         ENTRY_FLAGS_t eflags = PAGE_ENTRY_DEVICE | PAGE_ENTRY_UNCACHED
                                | PAGE_ENTRY_GLOBAL | PAGE_ENTRY_READ
                                | PAGE_ENTRY_VALID | PAGE_ENTRY_WRITE;
+        vaddr va;
 
         if (!out || !len)
                 return -E_IN_PARAM;
 
-        err = ensure_kernel_identity_range(percpu(current_vspace),
-                                           phys,
-                                           (size_t)len,
-                                           eflags,
-                                           &percpu(Map_Handler));
+        err = map_kernel_mmio_range(phys, (size_t)len, eflags, &va);
         if (err != REND_SUCCESS)
                 return err;
 
-        out->vaddr = (vaddr)KERNEL_PHY_TO_VIRT(phys);
+        out->vaddr = va;
         return REND_SUCCESS;
 }
 
@@ -131,32 +128,43 @@ error_t device_prepare(struct device_node *dev, u32 irq_index)
         if (err != REND_SUCCESS)
                 return err;
         err = arch_device_irq_route(dev, irq_index);
-        if (err != REND_SUCCESS)
+        if (err != REND_SUCCESS) {
+                (void)device_unprepare(dev);
                 return err;
-        return device_mmio_enable(dev);
+        }
+        err = device_mmio_enable(dev);
+        if (err != REND_SUCCESS) {
+                (void)device_unprepare(dev);
+                return err;
+        }
+        return REND_SUCCESS;
 }
 
 error_t device_unprepare(struct device_node *dev)
 {
         struct allocator *cpu_kallocator;
-        error_t err;
+        error_t err = REND_SUCCESS;
 
-        if (!dev || !dev->ops)
-                return -E_IN_PARAM;
-        if (!dev->res)
+        if (!dev || !dev->res)
                 return -E_IN_PARAM;
 
-        if (dev->ops->disable_hw) {
+        if (dev->ops && dev->ops->disable_hw)
                 err = dev->ops->disable_hw(dev);
-                if (err != REND_SUCCESS)
-                        return err;
+
+        for (u32 i = 0; i < dev->res->n_mmio; i++) {
+                struct dev_mmio *m = &dev->res->mmios[i];
+
+                if (!m->len || !m->vaddr)
+                        continue;
+                (void)unmap_kernel_mmio_range(m->vaddr, (size_t)m->len);
+                m->vaddr = 0;
         }
 
         cpu_kallocator = percpu(kallocator);
         if (cpu_kallocator && cpu_kallocator->m_free)
                 cpu_kallocator->m_free(cpu_kallocator, dev->res);
         dev->res = NULL;
-        return REND_SUCCESS;
+        return err;
 }
 
 error_t device_request_irq(struct device_node *dev,

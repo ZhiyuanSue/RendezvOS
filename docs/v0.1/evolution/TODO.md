@@ -47,7 +47,8 @@ full 正文缺口：（当前无；新增篇目或整篇重写需求在此表格
 ## 变更记录
 
 - 2026-12-13：E1–E16「来源 full 篇」路径改为 `{区号}-{区内序}`；E17 为 `09-平台模块/09-01-设备公共头与dev_res.md`。
-- 2026-12-12：E17——`44` 按代码重写；公开 API 收成 prepare/unprepare/request/release/get_mmio；ops 单一 `fill`；`DEV_MMIO_MAX`=16；prepare 失败 `device_res_drop`。
+- 2026-12-13：E17——去掉 `device_res_drop`；prepare 回滚与正式拆卸共用 `device_unprepare`。
+- 2026-12-12：E17——`44` 按代码重写；公开 API 收成 prepare/unprepare/request/release/get_mmio；ops 单一 `fill`；`DEV_MMIO_MAX`=16；prepare 失败走 teardown（现为 `device_unprepare`）。
 - 2026-12-11：E17——去掉 kind；`device_ops` / `device_prepare`；身份 = ops 指针。
 - 2026-12-10：E17——IRQ 暂存进 fill；接线仍归 trap / `device_request_irq`。
 - 2026-12-09：E17——MMIO 路径落地；full 篇 `44` 占位后已由 12-12 重写。

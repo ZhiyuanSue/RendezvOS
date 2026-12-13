@@ -1,5 +1,6 @@
 #include <modules/log/log.h>
 #include <rendezvos/common.h>
+#include <rendezvos/mm/mm_kernel_utils.h>
 #include <rendezvos/mm/pmm.h>
 #include <rendezvos/task/thread.h>
 #include <rendezvos/task/initcall.h>
@@ -51,6 +52,9 @@ void cmain(struct setup_info *arch_setup_info)
         enable_percpu(BSP_ID);
         if (virt_mm_init(arch_setup_info)) {
                 kernel_panic("[ERROR]cmain: virt_mm_init failed");
+        }
+        if (mm_kernel_mmio_range_init()) {
+                kernel_panic("[ERROR]cmain: mm_kernel_mmio_range_init failed");
         }
         if (arch_start_platform(arch_setup_info)) {
                 kernel_panic("[ERROR]cmain: arch_start_platform failed");

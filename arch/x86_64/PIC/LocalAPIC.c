@@ -9,9 +9,7 @@
 #include <common/bit.h>
 #include <modules/log/log.h>
 #include <rendezvos/error.h>
-#include <rendezvos/mm/map_handler.h>
 #include <rendezvos/mm/mm_kernel_utils.h>
-#include <rendezvos/mm/vmm.h>
 #include <rendezvos/smp/percpu.h>
 #include <rendezvos/time.h>
 #include <rendezvos/trap/trap.h>
@@ -111,11 +109,8 @@ bool map_LAPIC(void)
                                           | PAGE_ENTRY_GLOBAL | PAGE_ENTRY_READ
                                           | PAGE_ENTRY_VALID | PAGE_ENTRY_WRITE;
 
-        error_t error = ensure_kernel_identity_range(percpu(current_vspace),
-                                                     xAPIC_MMIO_BASE,
-                                                     PAGE_SIZE,
-                                                     lapic_flags,
-                                                     &percpu(Map_Handler));
+        error_t error = ensure_kernel_identity_range(
+                xAPIC_MMIO_BASE, PAGE_SIZE, lapic_flags);
         if (error != REND_SUCCESS) {
                 print("[ LAPIC ] ERROR: ensure identity map failed\n");
                 return false;

@@ -11,6 +11,12 @@ extern struct device_node *dev_root;
 
 error_t device_prepare(struct device_node *dev, u32 irq_index);
 
+/**
+ * @brief Tear down prepare: @c disable_hw (if any) → unmap MMIO → free @c res.
+ *
+ * Always clears @c dev->res so a later @c device_prepare can retry. Returns
+ * @c disable_hw's error if that hook failed; resources are still released.
+ */
 error_t device_unprepare(struct device_node *dev);
 
 struct dev_mmio *device_get_mmio(struct device_node *dev, u32 index);

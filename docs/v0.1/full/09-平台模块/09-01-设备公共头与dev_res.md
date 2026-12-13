@@ -1,6 +1,6 @@
 # 设备公共头与 `dev_res`（E17）
 
-v0.1 · 2026-12-12（对齐现行代码；后续仍会小改）
+v0.1 · 2026-12-13（对齐现行代码；后续仍会小改）
 
 本篇描述：`device_node` / `device_ops` / `dev_res`，以及驱动侧唯一打开入口 `device_prepare`。固件树（PCI / DTB）仍分家；公共层只统一「打开资源 + 可选绑中断」。本区阅读序在 `09-00-ACPI与MADT-x86_64.md` 之后、`09-02-DTB与设备树-aarch64.md` 之前。
 
@@ -76,21 +76,21 @@ struct dev_res {
 
 1. **要求 `dev->res == NULL`（prepare 一次）**；栈上按 `dev_res` + `DEV_MMIO_MAX` 开 scratch → `ops->fill` 写入；失败则 `dev->res = NULL`（scratch 从不成为 owned res）。
 2. **按 `n_mmio` 精确 `kallocator` 一块**并 `memcpy`（无旧块可 free）。
-3. **`ops->enable_hw`**（可选）— 如 PCI COMMAND。失败 → `device_res_drop`（`disable_hw` + free）。
-4. **`arch_device_irq_route`** — 覆盖 `hwirq`（+ sense）。失败 → 同上 drop。
-5. **MMIO map** — `map_kernel_mmio_range`（在 `mm_kernel_utils`；取代原 empty-identity；`region_alloc` + `region_alloc_first_fit` 于 `KERNEL_MMIO_VA_*`；同 phys 页可异址）。跳过 `len==0`；`n_mmio==0` 直接成功。失败 → drop（含 unmap）。
+3. **`ops->enable_hw`**（可选）— 如 PCI COMMAND。失败 → `device_unprepare`。
+4. **`arch_device_irq_route`** — 覆盖 `hwirq`（+ sense）。失败 → 同上。
+5. **MMIO map** — `map_kernel_mmio_range`（在 `mm_kernel_utils`；取代原 empty-identity；`region_alloc` + `region_alloc_first_fit` 于 `KERNEL_MMIO_VA_*`；同 phys 页可异址）。跳过 `len==0`；`n_mmio==0` 直接成功。失败 → `device_unprepare`（含 unmap）。
 
-**失败契约：** 任一失败出口后 `dev->res == NULL`，可再次 `prepare`。`device_res_drop`：best-effort `disable_hw` → unmap → free。
+**失败契约：** 任一失败出口后 `dev->res == NULL`，可再次 `prepare`。回滚与正式拆卸共用 `device_unprepare`。
 
-PCI `pci_enable_resources`（`enable_hw`）失败语义（对照 `pci_ops.c`）：`pci_power_up` 失败则直接返回；`pci_enable_command` 失败则只调 `pci_power_down`，**不**调 `pci_disable_command`（不回滚 COMMAND）。现行 `pci_enable_command` / `pci_power_*` 均为 stub（恒成功 / 空操作），该分支暂为死代码，但契约按源码写死——不要写成「失败回滚 COMMAND」。prepare 外层若 `enable_hw` 失败仍走 `device_res_drop`（会再调 `disable_hw` → `pci_disable_resources`，那时才清 COMMAND）。
+PCI `pci_enable_resources`（`enable_hw`）失败语义（对照 `pci_ops.c`）：`pci_power_up` 失败则直接返回；`pci_enable_command` 失败则只调 `pci_power_down`，**不**调 `pci_disable_command`（不回滚 COMMAND）。现行 `pci_enable_command` / `pci_power_*` 均为 stub（恒成功 / 空操作），该分支暂为死代码，但契约按源码写死——不要写成「失败回滚 COMMAND」。prepare 外层若 `enable_hw` 失败仍走 `device_unprepare`（会再调 `disable_hw` → `pci_disable_resources`，那时才清 COMMAND）。
 
 固件终身映射（ACPI / IOAPIC / LAPIC）仍走 `ensure_kernel_identity_range`。
 
 ### 3.1 `device_unprepare(dev)`
 
-对称收尾：`ops->disable_hw`（若有）→ unmap MMIO 窗 → `m_free(dev->res)` → `dev->res = NULL`。之后可再次 `prepare`。
+对称收尾（亦用于 prepare 失败回滚）：`ops->disable_hw`（若有）→ unmap MMIO 窗 → `m_free(dev->res)` → `dev->res = NULL`。之后可再次 `prepare`。
 
-- `disable_hw` 失败则**不** unmap/free（保留 `res`，可重试）。
+- 无论 `disable_hw` 成败都完成 unmap/free；其错误码仍返回给调用方（prepare 回滚路径可忽略）。
 - 曾 `request_irq` 的须先 `release_irq`（`res` 上不存 `local_irq_id`，框架不强制检查）。
 
 消费者示例：GIC bind、virtio、`arch_get_timer_irq_num`（`prepare(..., ARCH_TIMER_NS_PHYS)`）。
@@ -152,13 +152,14 @@ PCI `pci_enable_resources`（`enable_hw`）失败语义（对照 `pci_ops.c`）�
 core 无单独覆盖 `device_prepare` / `dev_res` 的测试用例。间接覆盖：
 
 - aarch64 启动链上 GIC / 定时器经 `device_prepare` 打开 MMIO 与 route；起来并能打时钟即说明 prepare→map 主路径通。
-- virtio 等消费者走同一门面；失败面（二次 prepare、`disable_hw` 失败保留 `res`）目前靠代码审阅，无断言测例。
+- virtio 等消费者走同一门面；失败面（二次 prepare、`disable_hw` 失败仍清 `res`）目前靠代码审阅，无断言测例。
 
 ---
 
 ## 9. 变更记录
+- 2026-12-13：去掉 `device_res_drop`；prepare 回滚与正式拆卸共用 `device_unprepare`（始终 unmap/free；`disable_hw` 错误仍返回）。
 - 2026-12-13：纠正 `pci_enable_resources` 失败语义（仅 `power_down`，不回滚 COMMAND）；`DTB_REG_MMIO_MAX` 旧名改为 `DEV_MMIO_MAX`；补薄 §8 测试。
-- 2026-12-13：交叉引用改为全文件名；阅读序接在 ACPI 与 DTB 之间。对照 `device_types.h` / `device.c`，prepare 与 drop（disable + unmap + free）仍与正文一致。
+- 2026-12-13：交叉引用改为全文件名；阅读序接在 ACPI 与 DTB 之间。对照 `device_types.h` / `device.c`，prepare 与 unprepare（disable + unmap + free）仍与正文一致。
 - 2026-12-13：MMIO 并入 `mm_kernel_utils`（取代 empty-identity）；`region_alloc` 抽象算法。
 - 2026-12-12：`DEV_MMIO_MAX`=16；`mmios[]` FAM + scratch；prepare 失败 `device_res_drop`；公开 API prepare/unprepare/request/release/get_mmio。
 - 2026-12-09：E17 初稿篇名占位（旧文已过时，以本版为准）。

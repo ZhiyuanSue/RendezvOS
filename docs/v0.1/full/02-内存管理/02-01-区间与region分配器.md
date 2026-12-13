@@ -4,7 +4,7 @@ v0.1 · 2026-12-13
 
 本篇覆盖：`include/common/mm.h` 中的 `struct region` 与区间小原语；`include/rendezvos/mm/region_alloc.h` · `kernel/mm/region_alloc.c`。
 
-**不是**物理内存表，也**不是** buddy（见 `02-00-物理内存与Buddy分配器.md`）；**不是** `MM_COMMON` 内核堆（见 `02-04-kmalloc与内核堆.md` / `allocator.h`）。`addr` / `len` 的单位（字节、页号等）由调用方约定。当前主要消费者：内核 MMIO VA arena（`02-02-虚拟地址空间与页表.md` / `mm_kernel_utils`，单位是页；设备资源见 `09-01-设备公共头与dev_res.md`）。
+**不是**物理内存表，也**不是** buddy（见 `02-00-物理内存与Buddy分配器.md`）；**不是** `MM_COMMON` 内核堆（见 `02-04-kmalloc与内核堆.md` / `allocator.h`）。`addr` / `len` 的单位（字节、页号等）由调用方约定。当前主要消费者：内核 MMIO VA 窗（`02-02-虚拟地址空间与页表.md` / `mm_kernel_utils`，分配单位是 **字节** ，须页对齐；设备资源见 `09-01-设备公共头与dev_res.md`）。
 
 ---
 
@@ -98,6 +98,7 @@ struct region_allocator {
 
 ## 5. 变更记录
 
+- 2026-12-13：MMIO 消费者改为**字节**量度（页对齐长度）；篇首说明同步。
 - 2026-12-13：§3 补「何时选哪种 fit」与 §3.1 错误码表（对照 `region_alloc.c`）。
 - 2026-12-13：交叉引用改为新区号全名。嵌入字段按源码写作 `reg`（`pci_resource.reg`、`page_chunk_node.reg`）。补 `len == 0` 与溢出的返回。
 - 2026-12-13：从物理内存篇抽出独立短篇；划清与 buddy / `MM_COMMON` / `m_regions` 的边界。
