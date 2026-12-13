@@ -6,4 +6,3 @@
 |------|------|
 | [`aarch64-virt.dts`](aarch64-virt.dts) | QEMU `virt` 四核样例设备树。改 CPU 数或 UART 时改这份，并在测试文档里写对应的 QEMU 命令行。 |
 
-设备树怎么被内核消费，见 [`../full/09-平台模块/36-DTB与设备树-aarch64.md`](../full/09-平台模块/36-DTB与设备树-aarch64.md)。多核启动见 [`../full/06-SMP与同步/28-SMP启动与处理器拓扑.md`](../full/06-SMP与同步/28-SMP启动与处理器拓扑.md)。

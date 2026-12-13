@@ -23,22 +23,22 @@ full 正文缺口：（当前无；新增篇目或整篇重写需求在此表格
 
 | ID | 主题 | 来源 full 篇 | 说明 |
 |----|------|--------------|------|
-| E1 | NUMA / 多 zone `VSpace::pmm` | `02-内存管理/08-Radix树与用户映射.md`、`03-任务与调度/15-VSpace所有权与调度切换.md` | 物理页路由与 shootdown 策略增强 |
-| E2 | Port / MSQ 性能与 IPC 演进 | `04-IPC/19-Port与消息模型.md`、`04-IPC/20-阻塞与非阻塞收发.md`、`04-IPC/18-支持IPC的无锁MSQ队列实现.md` | 队列与 port 注册表扩展；背压窗口、批量绕开会合、广播、调度感知 IPC 见 `20` §10.1（均非 v0.1）；design 占位 `design/lockfree-IPC远期.md` |
-| E3 | 运行期 CPU 迁移 / `affinity_mask` | `03-任务与调度/16-CPU亲和性-创建时绑核.md`、`03-任务与调度/13-线程与Task_Manager.md` | v0.1 仅创建时绑核；design 占位 `design/线程运行期迁移与affinity_mask.md` |
-| E4 | 调度：优先级 / 迁移 / exit 协议 | `03-任务与调度/13-线程与Task_Manager.md`、`04-IPC/20-阻塞与非阻塞收发.md` | 默认 `round_robin_schedule`；`scheduler` 函数指针可换（兼容层可注入）；IPC 依赖 / 优先级翻转见 `20` §10.1 |
-| E5 | x86 IOAPIC / MSI 路由 | `05-陷阱与中断/26-平台中断-x86_64-APIC与PIC.md`、`09-平台模块/35-ACPI与MADT-x86_64.md` | RTE/mask/`irq_enable`/定向 EOI 已接；**`madt_irq_route` 已接**（ISO/identity）；优先缺口：**设备侧 Line→route→alloc+enable 接线**；其后 MSI；`_PRT`（AML，替换 PCI 对 Line 的依赖；ISO 仍留 ISA）见 `35` §7.3.1 / `38` §4.3；design 占位 `design/IRQ亲和性与IOAPIC.md` |
-| E6 | PCI enable / IRQ / BAR | `09-平台模块/38-PCI枚举与配置空间.md` | **资源与 IRQ 解耦**；PCI 只到 Pin/Line（pin0→line 0xff）；路由在 `madt_irq_route`；BAR 自分配、ECAM 仍未做 |
-| E7 | UEFI / Secure Boot 引导 | `01-启动与初始化/02-启动流程总览.md` | 现行 Multiboot / Linux Image + DTB |
-| E8 | aarch64 EL3/EL2 `drop_to_el1` | `01-启动与初始化/05-平台启动-aarch64.md` | QEMU virt 通常已在 EL1 |
-| E9 | 日志异步 / console-server | `08-日志与控制台/34-日志与UART控制台.md` | 热路径同步 UART；design 占位 `design/日志与console-server.md` |
-| E10 | riscv64 / loongarch 主线化 | `00-总览/00-架构与源码布局.md` | 启动与测例覆盖弱于 x86_64/aarch64 |
-| E11 | EBR / MSQ slot 扩展 | `03-任务与调度/17-EBR与线程资源回收.md` | 更大 retire 表或 generational 方案 |
-| E13 | ~~线程切换保存浮点 / 向量状态~~ | `03-任务与调度/13-线程与Task_Manager.md`、`01-启动与初始化/04-平台启动-x86_64.md`、`01-启动与初始化/05-平台启动-aarch64.md` | **已做（eager）**：x86 `arch_fp_cpu_init` + FXSAVE 或 XSAVE（CPU 支持则 **AVX**；**不开** AVX-512）；aarch64 Q0–Q31+FPCR/FPSR。**仅 user** `ctx->fp`；`arch_fp_state_size()` 运行时。AVX-512 / SVE 仍不做 |
-| E14 | ~~硬件随机数 / `rand64`~~ | `10-基础设施/42-公共基础库与数据结构.md` §4.3–§4.4 | **已做（best-effort）**：`arch_get_random_long` + per-CPU / `random_cpu_init` / `rand64`·`rand32`；混洗唯一核 `splitmix64`。非 CSPRNG；强化池 / getrandom 归 compat |
-| E15 | ~~配对成功后 transfer 失败丢唤醒~~ | `04-IPC/20-阻塞与非阻塞收发.md` | **已做（空醒，maintainer 审定）**：`THREAD_FLAG_IPC_EMPTY_WAKE`；`NO_MEM`/`NO_MSG` 等由配对成功方对 peer flag+ready；已被配对的一侧返回 `-E_REND_AGAIN`。不空醒：send `AGAIN`/`RENDEZVOS`。残余见 `20` §10（fill 失败丢消息） |
-| E16 | ~~x86 sparse APIC id vs 稠密 `cpu_id` / `NR_CPU`~~ | `06-SMP与同步/28-SMP启动与处理器拓扑.md`、`03-任务与调度/16-CPU亲和性-创建时绑核.md` | **已做**：`cpu_hw_map`（`smp/cpu_topology.h`）；两架构均为稠密 logical `cpu_id`（BSP=0）；MADT/DT 填 map；IPI/SIPI/PSCI dest 经 `cpu_hw_id()`。失败唤醒保留 id、不重排 |
-| E17 | 设备公共头 / `dev_res` | （待 full 篇） | **进行中**：公共 `struct device_node` + 单一 `dev_root`；OF 侧改名 `dtb_device_node`；`pci_node`/`dtb_device_node` 第一字段嵌入；`dev_res` 结构已立、**fill 未做**。不做整机合成拓扑 |
+| E1 | NUMA / 多 zone `VSpace::pmm` | `02-内存管理/02-03-Radix树与用户映射.md`、`03-任务与调度/03-02-VSpace所有权与调度切换.md` | 物理页路由与 shootdown 策略增强 |
+| E2 | Port / MSQ 性能与 IPC 演进 | `04-IPC/04-01-Port与消息模型.md`、`04-IPC/04-02-阻塞与非阻塞收发.md`、`04-IPC/04-00-支持IPC的无锁MSQ队列实现.md` | 队列与 port 注册表扩展；背压窗口、批量绕开会合、广播、调度感知 IPC 见 `04-02` §10.1（均非 v0.1）；design 占位 `design/lockfree-IPC远期.md` |
+| E3 | 运行期 CPU 迁移 / `affinity_mask` | `03-任务与调度/03-03-CPU亲和性-创建时绑核.md`、`03-任务与调度/03-00-线程与Task_Manager.md` | v0.1 仅创建时绑核；design 占位 `design/线程运行期迁移与affinity_mask.md` |
+| E4 | 调度：优先级 / 迁移 / exit 协议 | `03-任务与调度/03-00-线程与Task_Manager.md`、`04-IPC/04-02-阻塞与非阻塞收发.md` | 默认 `round_robin_schedule`；`scheduler` 函数指针可换（兼容层可注入）；IPC 依赖 / 优先级翻转见 `04-02` §10.1 |
+| E5 | x86 IOAPIC / MSI 路由 | `05-陷阱与中断/05-03-平台中断-x86_64-APIC与PIC.md`、`09-平台模块/09-00-ACPI与MADT-x86_64.md` | RTE/mask/`irq_enable`/定向 EOI 已接；**`madt_irq_route` 已接**（ISO/identity）；优先缺口：**设备侧 Line→route→alloc+enable 接线**；其后 MSI；`_PRT`（AML，替换 PCI 对 Line 的依赖；ISO 仍留 ISA）见 `09-00` §7.3.1 / `09-04` §4.3；design 占位 `design/IRQ亲和性与IOAPIC.md` |
+| E6 | PCI enable / IRQ / BAR | `09-平台模块/09-04-PCI枚举与配置空间.md` | **资源与 IRQ 解耦**；PCI 只到 Pin/Line（pin0→line 0xff）；路由在 `madt_irq_route`；BAR 自分配、ECAM 仍未做 |
+| E7 | UEFI / Secure Boot 引导 | `01-启动与初始化/01-00-启动流程总览.md` | 现行 Multiboot / Linux Image + DTB |
+| E8 | aarch64 EL3/EL2 `drop_to_el1` | `01-启动与初始化/01-03-平台启动-aarch64.md` | QEMU virt 通常已在 EL1 |
+| E9 | 日志异步 / console-server | `08-日志与控制台/08-00-日志与UART控制台.md` | 热路径同步 UART；design 占位 `design/日志与console-server.md` |
+| E10 | riscv64 / loongarch 主线化 | `00-总览/00-00-架构与源码布局.md` | 启动与测例覆盖弱于 x86_64/aarch64 |
+| E11 | EBR / MSQ slot 扩展 | `03-任务与调度/03-04-EBR与线程资源回收.md` | 更大 retire 表或 generational 方案 |
+| E13 | ~~线程切换保存浮点 / 向量状态~~ | `03-任务与调度/03-00-线程与Task_Manager.md`、`01-启动与初始化/01-02-平台启动-x86_64.md`、`01-启动与初始化/01-03-平台启动-aarch64.md` | **已做（eager）**：x86 `arch_fp_cpu_init` + FXSAVE 或 XSAVE（CPU 支持则 **AVX**；**不开** AVX-512）；aarch64 Q0–Q31+FPCR/FPSR。**仅 user** `ctx->fp`；`arch_fp_state_size()` 运行时。AVX-512 / SVE 仍不做 |
+| E14 | ~~硬件随机数 / `rand64`~~ | `10-基础设施/10-02-公共基础库与数据结构.md` §4.3–§4.4 | **已做（best-effort）**：`arch_get_random_long` + per-CPU / `random_cpu_init` / `rand64`·`rand32`；混洗唯一核 `splitmix64`。非 CSPRNG；强化池 / getrandom 归 compat |
+| E15 | ~~配对成功后 transfer 失败丢唤醒~~ | `04-IPC/04-02-阻塞与非阻塞收发.md` | **已做（空醒，maintainer 审定）**：`THREAD_FLAG_IPC_EMPTY_WAKE`；`NO_MEM`/`NO_MSG` 等由配对成功方对 peer flag+ready；已被配对的一侧返回 `-E_REND_AGAIN`。不空醒：send `AGAIN`/`RENDEZVOS`。残余见 `04-02` §10（fill 失败丢消息） |
+| E16 | ~~x86 sparse APIC id vs 稠密 `cpu_id` / `NR_CPU`~~ | `06-SMP与同步/06-00-SMP启动与处理器拓扑.md`、`03-任务与调度/03-03-CPU亲和性-创建时绑核.md` | **已做**：`cpu_hw_map`（`smp/cpu_topology.h`）；两架构均为稠密 logical `cpu_id`（BSP=0）；MADT/DT 填 map；IPI/SIPI/PSCI dest 经 `cpu_hw_id()`。失败唤醒保留 id、不重排 |
+| E17 | 设备公共头 / `dev_res` | `09-平台模块/09-01-设备公共头与dev_res.md` | **进行中**：`device_prepare` / `request_irq` / 单一 `ops->fill` 已接；绑定框架 / get-put / 热插拔未做。不做整机合成拓扑 |
 
 新增条目：在此表追加一行，并在对应 full 篇 §10 加一句回链本表 ID。
 
@@ -46,7 +46,12 @@ full 正文缺口：（当前无；新增篇目或整篇重写需求在此表格
 
 ## 变更记录
 
-- 2026-12-09：新增 **E17**——公共 `device_node` / `dev_root` / `dtb_device_node` 改名与嵌入；`dev_res` 类型就位、fill 后续。
+- 2026-12-13：E1–E16「来源 full 篇」路径改为 `{区号}-{区内序}`；E17 为 `09-平台模块/09-01-设备公共头与dev_res.md`。
+- 2026-12-12：E17——`44` 按代码重写；公开 API 收成 prepare/unprepare/request/release/get_mmio；ops 单一 `fill`；`DEV_MMIO_MAX`=16；prepare 失败 `device_res_drop`。
+- 2026-12-11：E17——去掉 kind；`device_ops` / `device_prepare`；身份 = ops 指针。
+- 2026-12-10：E17——IRQ 暂存进 fill；接线仍归 trap / `device_request_irq`。
+- 2026-12-09：E17——MMIO 路径落地；full 篇 `44` 占位后已由 12-12 重写。
+- 2026-12-09：新增 **E17**——公共 `device_node` / `dev_root` / `dtb_device_node` 改名与嵌入；`dev_res` 类型就位。
 - 2026-12-08：E6/E5 文档——PCI Pin/Line 边界、`madt_irq_route` 与 `_PRT`/ISO 分工（`38` §4.3、`35` §7.3.1）；去 hook；pin0→0xff。
 - 2026-12-05：E5/E6 收窄——MADT ISO + `madt_irq_route`；PCI 曾经 hook 填 GSI（12-08 撤销）；残余 MSI/`_PRT`/驱动接线仍属 E5。
 - 2026-12-04：E6 收窄——`pci_enable_resources` / enable 与 IRQ stub 解耦（不回滚 COMMAND）；真 IRQ 路由仍属 E5。
