@@ -362,14 +362,14 @@ static void page_chunk_rb_tree_insert(struct page_chunk_node* node,
                                       struct rb_root* page_chunk_root)
 {
         struct rb_node** new = &page_chunk_root->rb_root, *parent = NULL;
-        u64 key = node->page_addr;
+        u64 key = node->reg.addr;
         while (*new) {
                 parent = *new;
                 struct page_chunk_node* tmp_node =
                         container_of(parent, struct page_chunk_node, _rb_node);
-                if (key < (u64)(tmp_node->page_addr))
+                if (key < tmp_node->reg.addr)
                         new = &parent->left_child;
-                else if (key > (u64)(tmp_node->page_addr))
+                else if (key > tmp_node->reg.addr)
                         new = &parent->right_child;
                 else
                         return;
@@ -391,9 +391,9 @@ page_chunk_rb_tree_search(struct rb_root* page_chunk_root, vaddr page_addr)
         struct page_chunk_node* tmp_node = NULL;
         while (node) {
                 tmp_node = container_of(node, struct page_chunk_node, _rb_node);
-                if (page_addr < tmp_node->page_addr)
+                if (page_addr < tmp_node->reg.addr)
                         node = node->left_child;
-                else if (page_addr > (u64)(tmp_node->page_addr))
+                else if (page_addr > tmp_node->reg.addr)
                         node = node->right_child;
                 else
                         return tmp_node;
@@ -484,7 +484,7 @@ error_t chunk_free_obj(struct object_header* obj, struct mem_chunk* chunk)
         free? Let's check the radix tree realization. In the radix tree, for
         kernel space, we query the page metadata to determine the page count for
         a contiguous allocation. The page_chunk_root red-black tree records
-        (page_addr, page_num) for page_chunk_node entries, allowing us to find
+        (region addr, page count) for page_chunk_node entries, allowing us to find
         the page count by vaddr lookup. Let's remember one thing: kmalloc is
         only used for kernel!!!!!!
         */
@@ -748,7 +748,7 @@ static error_t kfree_page_local(struct mem_allocator* k_allocator_p, void* p)
                         (vaddr)p);
                 return -E_RENDEZVOS;
         }
-        e = core_free_pages(p, (int)pcn->page_num, &root_vspace);
+        e = core_free_pages(p, (size_t)pcn->reg.len, &root_vspace);
         if (e != REND_SUCCESS) {
                 pr_error("[ ERROR ] kfree_page_local free_pages failed %d\n",
                          e);
@@ -892,8 +892,7 @@ static void* kalloc(struct allocator* allocator_p, size_t Bytes)
                         return res_ptr;
                 }
                 memset(res_ptr, 0, (size_t)page_num * PAGE_SIZE);
-                pcn->page_addr = (vaddr)res_ptr;
-                pcn->page_num = (i64)page_num;
+                region_set(&pcn->reg, (u64)(vaddr)res_ptr, (u64)page_num);
                 lock_cas(&k_allocator_p->lock);
                 page_chunk_rb_tree_insert(pcn, &k_allocator_p->page_chunk_root);
                 unlock_cas(&k_allocator_p->lock);

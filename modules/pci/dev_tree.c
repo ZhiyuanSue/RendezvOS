@@ -33,8 +33,8 @@ void print_pci_tree(struct pci_node *pci_parent_node, int level)
                                         print("  ");
                                 print("  BAR%d start: 0x%lx, len: 0x%lx, flags:0x%lx\n",
                                       i,
-                                      pci_device->bar[i].start_addr,
-                                      pci_device->bar[i].len,
+                                      pci_device->bar[i].reg.addr,
+                                      pci_device->bar[i].reg.len,
                                       pci_device->bar[i].flags);
                         }
                 }

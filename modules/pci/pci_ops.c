@@ -221,8 +221,7 @@ error_t pci_scan_bar(struct pci_node *pci_dev, const pci_header_t *hdr)
                         size = probe_val & PCI_BASE_ADDRESS_MEM_MASK;
                 }
                 size = ~size + 1;
-                pci_dev->bar[bar_number].len = size;
-                pci_dev->bar[bar_number].start_addr = origin_val;
+                region_set(&pci_dev->bar[bar_number].reg, origin_val, size);
 
                 if (pci_dev->bar[bar_number].flags & PCI_RESOURCE_MEM_64) {
                         offset += 4;
@@ -258,10 +257,9 @@ error_t pci_scan_bar(struct pci_node *pci_dev, const pci_header_t *hdr)
                                                   offset,
                                                   origin_val_hi);
                         size_hi = ~probe_val_hi + 1;
-                        pci_dev->bar[bar_number].len = ((u64)size_hi << 32)
-                                                       | size;
-                        pci_dev->bar[bar_number].start_addr =
-                                (((u64)origin_val_hi) << 32) | origin_val;
+                        region_set(&pci_dev->bar[bar_number].reg,
+                                   (((u64)origin_val_hi) << 32) | origin_val,
+                                   ((u64)size_hi << 32) | size);
                 }
                 /*TODO:ROM dev*/
         }
@@ -361,16 +359,16 @@ static error_t pci_ops_fill(struct device_node *dev, u32 irq_index)
 
                 if (!(pci->bar[i].flags & PCI_RESOURCE_EXIST)
                     || !(pci->bar[i].flags & PCI_RESOURCE_MEM)
-                    || !pci->bar[i].len)
+                    || !pci->bar[i].reg.len)
                         continue;
 
                 if (pci->bar[i].flags & PCI_RESOURCE_MEM_64)
-                        bar_phys = (paddr)(pci->bar[i].start_addr & ~0xfull);
+                        bar_phys = (paddr)(pci->bar[i].reg.addr & ~0xfull);
                 else
-                        bar_phys = (paddr)(pci->bar[i].start_addr
+                        bar_phys = (paddr)(pci->bar[i].reg.addr
                                            & (u64)PCI_BASE_ADDRESS_MEM_MASK);
                 res->mmios[i].paddr = bar_phys;
-                res->mmios[i].len = pci->bar[i].len;
+                res->mmios[i].len = pci->bar[i].reg.len;
                 res->mmios[i].vaddr = 0;
                 n_mem++;
         }

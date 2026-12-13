@@ -75,6 +75,58 @@ struct region {
         u64 addr;
         u64 len;
 };
+
+static inline void region_set(struct region *r, u64 addr, u64 len)
+{
+        r->addr = addr;
+        r->len = len;
+}
+
+/** caller ensures @p hi >= @p lo. */
+static inline struct region region_from_bounds(u64 lo, u64 hi)
+{
+        struct region r;
+        region_set(&r, lo, hi - lo);
+        return r;
+}
+
+static inline u64 region_end(const struct region *r)
+{
+        return r->addr + r->len;
+}
+
+static inline bool region_is_zero(const struct region *r)
+{
+        return r->addr == 0 && r->len == 0;
+}
+
+static inline bool region_overflow(const struct region *r)
+{
+        return r->len && region_end(r) < r->addr;
+}
+
+static inline bool region_equal(const struct region *a, const struct region *b)
+{
+        return a->addr == b->addr && a->len == b->len;
+}
+
+static inline bool region_overlap(const struct region *a,
+                                  const struct region *b)
+{
+        return a->addr < region_end(b) && b->addr < region_end(a);
+}
+
+static inline bool region_contains(const struct region *a,
+                                   const struct region *b)
+{
+        return b->addr >= a->addr && region_end(b) <= region_end(a);
+}
+
+static inline bool region_left_adjacent(const struct region *a,
+                                        const struct region *b)
+{
+        return region_end(a) == b->addr;
+}
 /*
     here we call the common flags entry flags
     and the flags in arch as page flags(pflags)

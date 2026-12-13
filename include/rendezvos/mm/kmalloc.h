@@ -65,8 +65,7 @@
 
 struct page_chunk_node {
         struct rb_node _rb_node;
-        vaddr page_addr;
-        i64 page_num;
+        struct region reg;
 } __attribute__((aligned(sizeof(u64))));
 struct object_header {
         struct list_entry obj_list;

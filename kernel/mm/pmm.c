@@ -59,22 +59,19 @@ static void pmm_configure_zones(paddr avail_lo, paddr avail_hi)
 error_t memory_regions_insert(paddr addr, u64 len)
 {
         if (m_regions.region_count >= RENDEZVOS_MAX_MEMORY_REGIONS)
-                return (-E_IN_PARAM);
-        m_regions.memory_regions[m_regions.region_count].addr = addr;
-        m_regions.memory_regions[m_regions.region_count].len = len;
+                return -E_IN_PARAM;
+        region_set(
+                &m_regions.memory_regions[m_regions.region_count], addr, len);
         m_regions.region_count++;
-        return (0);
+        return REND_SUCCESS;
 }
 void memory_regions_delete(int index)
 {
-        // I don't realize a vector or stack, so just make it empty
-        m_regions.memory_regions[index].addr = 0;
-        m_regions.memory_regions[index].len = 0;
+        region_set(&m_regions.memory_regions[index], 0, 0);
 }
 bool memory_regions_entry_empty(int index)
 {
-        return (m_regions.memory_regions[index].addr == 0
-                && m_regions.memory_regions[index].len == 0);
+        return region_is_zero(&m_regions.memory_regions[index]);
 }
 int memory_regions_reserve_region(paddr phy_start, paddr phy_end)
 {
@@ -83,42 +80,43 @@ int memory_regions_reserve_region(paddr phy_start, paddr phy_end)
                 if (m_regions.memory_regions_entry_empty(i))
                         continue;
                 struct region *reg = &m_regions.memory_regions[i];
-                paddr region_end = reg->addr + reg->len;
+                paddr reg_end = region_end(reg);
+                struct region taken = region_from_bounds(phy_start, phy_end);
                 // find the region
                 bool need_adjust = false;
-                if (phy_start >= reg->addr && phy_end <= region_end) {
+                if (region_contains(reg, &taken)) {
                         need_adjust = true;
-                } else if (phy_start >= reg->addr && phy_start <= region_end) {
+                } else if (phy_start >= reg->addr && phy_start <= reg_end) {
                         need_adjust = true;
-                        phy_end = region_end;
-                } else if (phy_end >= reg->addr && phy_end <= region_end) {
+                        region_set(&taken, phy_start, reg_end - phy_start);
+                } else if (phy_end >= reg->addr && phy_end <= reg_end) {
                         need_adjust = true;
-                        phy_start = reg->addr;
+                        region_set(&taken, reg->addr, phy_end - reg->addr);
                 }
-                if (need_adjust) {
-                        // the reserved memory used all the memeory
-                        if (phy_start == reg->addr && phy_end == region_end)
-                                m_regions.memory_regions_delete(i);
-                        // only one size is used, just change the region
-                        else if (phy_start == reg->addr) {
-                                reg->len = reg->len - phy_end + reg->addr;
-                                reg->addr = phy_end;
-                        } else if (phy_end == region_end) {
-                                reg->len = phy_start - reg->addr;
-                        } else {
-                                // both side have space, adjust the region and
-                                // insert a new one
-                                if (m_regions.memory_regions_insert(
-                                            reg->addr, phy_start - reg->addr)
-                                    != REND_SUCCESS) {
-                                        continue;
-                                };
-                                reg->addr = phy_end;
-                                reg->len = region_end - phy_end;
-                        }
-                        used_region = i;
-                        break;
+                if (!need_adjust)
+                        continue;
+
+                if (taken.addr == reg->addr && region_end(&taken) == reg_end) {
+                        m_regions.memory_regions_delete(i);
+                } else if (taken.addr == reg->addr) {
+                        region_set(reg,
+                                   region_end(&taken),
+                                   reg_end - region_end(&taken));
+                } else if (region_end(&taken) == reg_end) {
+                        region_set(reg, reg->addr, taken.addr - reg->addr);
+                } else {
+                        // both side have space, adjust the region and
+                        // insert a new one
+                        if (m_regions.memory_regions_insert(
+                                    reg->addr, taken.addr - reg->addr)
+                            != REND_SUCCESS)
+                                continue;
+                        region_set(reg,
+                                   region_end(&taken),
+                                   reg_end - region_end(&taken));
                 }
+                used_region = i;
+                break;
         }
         return used_region;
 }
@@ -127,31 +125,28 @@ int memory_regions_reserve_region_with_length(size_t length,
                                               paddr *phy_start, paddr *phy_end)
 {
         int used_region = -1;
-        paddr old_start;
         for (u64 i = 0; i < m_regions.region_count; i++) {
                 if (m_regions.memory_regions_entry_empty(i))
                         continue;
                 struct region *reg = &m_regions.memory_regions[i];
-                paddr region_end = reg->addr + reg->len;
-                if ((region_end - ROUND_UP(reg->addr, start_alignment))
-                    > length) {
-                        used_region = i;
-                        old_start = reg->addr;
-                        *phy_start = ROUND_UP(old_start, start_alignment);
-                        *phy_end = *phy_start + length;
-                        /* if need , split */
-                        if (reg->addr != *phy_start) {
-                                if (m_regions.memory_regions_insert(
-                                            reg->addr, *phy_start - reg->addr)
-                                    != REND_SUCCESS) {
-                                        continue;
-                                };
-                        }
-                        /* adjust this region's start */
-                        reg->addr = *phy_end;
-                        reg->len -= reg->addr - old_start;
-                        break;
+                paddr reg_end = region_end(reg);
+                u64 aligned = ROUND_UP(reg->addr, start_alignment);
+                if ((reg_end - aligned) <= length)
+                        continue;
+
+                used_region = i;
+                paddr old_start = reg->addr;
+                *phy_start = aligned;
+                *phy_end = aligned + length;
+                if (reg->addr != *phy_start) {
+                        if (m_regions.memory_regions_insert(
+                                    reg->addr, *phy_start - reg->addr)
+                            != REND_SUCCESS)
+                                continue;
                 }
+                /* adjust this region's start */
+                region_set(reg, *phy_end, reg->len - (*phy_end - old_start));
+                break;
         }
         return used_region;
 }

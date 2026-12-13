@@ -1,6 +1,7 @@
 #ifndef _RENDEZVOS_PCI_DEV_TREE_H_
 #define _RENDEZVOS_PCI_DEV_TREE_H_
 
+#include <common/mm.h>
 #include <common/types.h>
 #include <rendezvos/device/device_types.h>
 #define MAX_PCI_BAR_NUMBER 6
@@ -8,8 +9,7 @@
 extern const struct device_ops pci_device_ops;
 
 struct pci_resource {
-        u64 start_addr;
-        u64 len;
+        struct region reg;
 /*the flags might be different with the Linux, please be careful*/
 #define PCI_RESOURCE_EXIST    0x1
 #define PCI_RESOURCE_IO       0x2
@@ -80,11 +80,11 @@ static inline void pci_tree_set_pci_bus_info(struct pci_node *pci_device,
 }
 static inline u64 pci_resource_start(struct pci_node *pci_device, int bar_id)
 {
-        return pci_device->bar[bar_id].start_addr;
+        return pci_device->bar[bar_id].reg.addr;
 }
 static inline u64 pci_resource_len(struct pci_node *pci_device, int bar_id)
 {
-        return pci_device->bar[bar_id].len;
+        return pci_device->bar[bar_id].reg.len;
 }
 
 #endif
