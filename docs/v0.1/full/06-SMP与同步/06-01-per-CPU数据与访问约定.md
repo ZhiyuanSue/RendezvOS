@@ -2,7 +2,7 @@
 
 v0.1 · 2026-09-27
 
-本篇覆盖：`kernel/smp/percpu.c`、`include/rendezvos/smp/percpu.h`、`arch/{x86_64,aarch64}/percpu.c`（`arch_enable_percpu` / `get_per_cpu_base`）。
+本篇覆盖：`kernel/smp/percpu.c`、`include/rendezvos/smp/percpu.h`、`arch/{x86_64,aarch64}/percpu.c`（`enable_percpu` / `arch_enable_percpu` / `get_per_cpu_base`）。
 
 SMP 身份 / BSP_ID（BSP = Bootstrap Processor，引导核；AP = Application Processor，非引导核）时序见 SMP 篇（`06-00-SMP启动与处理器拓扑.md`）；各变量「为何 per-CPU」见子系统篇（TM、kmalloc、EBR、IRQ…）。MCS（Mellor-Crummey & Scott 队列锁）的 `me` 参数事故亦见 `doc/ai/INVARIANTS.md`。
 
@@ -14,14 +14,15 @@ SMP 身份 / BSP_ID（BSP = Bootstrap Processor，引导核；AP = Application P
 
 per-CPU 输入段 **`.percpu..data`** 由链接脚本收进输出段 `.percpu`，放一份 **CPU0 模板**：`_per_cpu_start` 在 `ALIGN(4K)` 之后，`_per_cpu_end` 在 `ALIGN(64)` 之后——这让 `per_cpu_size` 本身是 64（缓存行）的整数倍，后面「铺槽」不必在槽内补洞。映像后为 CPU1…MAX-1 **预留连续物理区并 memset 0**。
 
-不是「每 CPU 从模板 memcpy」。AP 槽是**清零预留**——`DEFINE_PER_CPU(...)= { init }` **只对 CPU0 生效**；AP 的 GDT / TSS 等必须在 `arch_start_core` 重建。x86_64 上就有现成例证：`gdt[]`、`gdt_desc` 是带 CPU0 初值的 `DEFINE_PER_CPU`，每颗核在 `arch_start_core` 里 `set_gdt(cpu_id)`、`prepare_per_cpu_tss(cpu_id)` 逐个填满本核槽位（顺带 `wrmsr(MSR_KERNEL_GS_BASE, 0)` 把本核用户 GS 清零）。留意模板里 `gdt_desc.base_addr` 写死的是 **CPU0 的 `gdt` 虚拟地址**——它同时说明另一条铁律：**初值里不要嵌 per-CPU 槽相关的指针**，否则即使 memcpy 模板也会错。
+不是「每 CPU 从模板 memcpy」。AP 槽是**清零预留**——`DEFINE_PER_CPU(...)= { init }` **只对 CPU0 生效**；AP 的 GDT / TSS 等必须在 `arch_start_core` 重建。x86_64 上就有现成例证：`gdt[]`、`gdt_desc` 是带 CPU0 初值的 `DEFINE_PER_CPU`，每颗核在 `arch_start_core` 里 `set_gdt()`、`prepare_per_cpu_tss()`（经本核 `percpu()`）逐个填满本核槽位（顺带 `wrmsr(MSR_KERNEL_GS_BASE, 0)` 把本核用户 GS 清零）。留意模板里 `gdt_desc.base_addr` 写死的是 **CPU0 的 `gdt` 虚拟地址**——它同时说明另一条铁律：**初值里不要嵌 per-CPU 槽相关的指针**，否则即使 memcpy 模板也会错。
 
 | 宏 | 含义 |
 |----|------|
 | `DEFINE_PER_CPU(type, name)` | 放入 `.percpu..data` |
 | `per_cpu(var, cpu)` | `__per_cpu_offset[cpu] + (&var - &_per_cpu_start)` |
 | `percpu(var)` | `get_per_cpu_base() + 同上`（本核） |
-| `arch_enable_percpu(cpu)` | x86：写 **`MSR_GS_BASE`**；aarch64：写 **`TPIDR_EL1`** |
+| `enable_percpu(cpu)` | 公共：`arch_enable_percpu` + `percpu(cpu_number)=cpu` |
+| `arch_enable_percpu(cpu)` | x86：写 **`MSR_GS_BASE`**；aarch64：写 **`TPIDR_EL1`**（不写 `cpu_number`） |
 
 ### 1.1 硬件为何需要「基址寄存器」
 
@@ -124,9 +125,9 @@ EL1 代码读 `mrs x0, TPIDR_EL1` 取得基址，再加偏移即得本核副本�
 
 ### 4.3 启用时机
 
-| 核 | 何时 `arch_enable_percpu` |
-|----|---------------------------|
-| BSP | `cmain`：`arch_cpu_info` 之后、`virt_mm_init` 之前（`arch_enable_percpu(BSP_ID)`） |
+| 核 | 何时 `enable_percpu` |
+|----|------------------------|
+| BSP | `cmain`：`arch_cpu_info` 之后、`virt_mm_init` 之前（`enable_percpu(BSP_ID)`） |
 | AP | `start_secondary_cpu` **尽早**（在 `virt_mm_init` / `arch_start_core` 之前） |
 
 `percpu()` 早于 enable 则基址错。`get_per_cpu_base()`：x86 `rdmsr GS_BASE`；aarch64 `mrs TPIDR_EL1`。
@@ -149,14 +150,14 @@ EL1 代码读 `mrs x0, TPIDR_EL1` 取得基址，再加偏移即得本核副本�
 
 1. 链接：CPU0 模板在 `.percpu..data`。
 2. `phy_mm_init`：`reserve_per_cpu_region` 预留 → m_regions 与内核映像合并预留一整段 → **同 1G 硬检查**（不满足即终止，日志 `cannot put percpu data and kernel data in the same 1G space`）→ `arch_map_percpu_data_space` 只映射额外区（模板随内核映像早已在映射内）→ `clean_per_cpu_region` memset 0（其间打印 `[ PERCPU_REGION @ … ]`）。
-3. BSP / AP：先 `arch_enable_percpu(cpu_id)`，之后才可安全使用 `percpu()`。
+3. BSP / AP：先 `enable_percpu(cpu_id)`，之后才可安全使用 `percpu()` 与 `percpu(cpu_number)`。
 4. 运行时：各子系统往本核槽填指针 / 状态；跨核用 `per_cpu(var, cpu)` **显式**指名。
 
 ---
 
 ## 7. 公开 API
 
-接口分布在：per-CPU 布局与访问——`DEFINE_PER_CPU` / `percpu` / `per_cpu`、`arch_enable_percpu` / `get_per_cpu_base`、`__per_cpu_offset` / `cpu_number`、以及 boot 侧 `reserve_per_cpu_region` / `clean_per_cpu_region` / `calculate_per_cpu_offset`。说明改写自 `percpu.h` Doxygen（已与 `percpu.c`、`arch/*/percpu.c` 核对）。
+接口分布在：per-CPU 布局与访问——`DEFINE_PER_CPU` / `percpu` / `per_cpu`、`enable_percpu` / `arch_enable_percpu` / `get_per_cpu_base`、`__per_cpu_offset` / `cpu_number`、以及 boot 侧 `reserve_per_cpu_region` / `clean_per_cpu_region` / `calculate_per_cpu_offset`。说明改写自 `percpu.h` Doxygen（已与 `percpu.c`、`arch/*/percpu.c` 核对）。
 
 **本篇不涉及：** 各住户变量语义（`core_tm`、`local_irq_vector`、MCS node…，见各子系统篇）；BSP_ID / 上线时序（见 `06-00-SMP启动与处理器拓扑.md`）；MCS 锁原语本身（见 `06-03-锁与内存屏障.md`）。
 
@@ -165,8 +166,8 @@ EL1 代码读 `mrs x0, TPIDR_EL1` 取得基址，再加偏移即得本核副本�
 | 场景 | 顺序 |
 |------|------|
 | 物理布局 | `phy_mm_init` 内：**`reserve_per_cpu_region`** → m_regions 预留 → 同 1G 检查 → `arch_map_percpu_data_space` → **`clean_per_cpu_region`**（额外区 **memset 0**） |
-| BSP | `cmain`：`arch_cpu_info` 之后 **`arch_enable_percpu(BSP_ID)`**，此后才可 `percpu()`；`arch_start_core` 写 `cpu_number` |
-| AP | `start_secondary_cpu` **最先** `arch_enable_percpu(cpu_id)`，再 `virt_mm_init` / `arch_start_core` |
+| BSP | `cmain`：`arch_cpu_info` 之后 **`enable_percpu(BSP_ID)`**（装基址 + 写 `cpu_number`），此后才可 `percpu()`；再 `virt_mm_init` / `arch_start_core()` |
+| AP | `start_secondary_cpu` **最先** `enable_percpu(cpu_id)`，再 `virt_mm_init` / `arch_start_core()` |
 | MCS | `lock_mcs(lock, me)` 的 `me` = **本核** node（`&percpu(...)`），禁止他核 slot |
 
 未 enable 就 `percpu()` 则基址错。AP 槽无模板初值——勿假定 `DEFINE_PER_CPU(...)= {x}` 在 AP 上成立。
@@ -214,9 +215,16 @@ percpu(var);                  /* 本核 = get_per_cpu_base() + 偏移 */
 ### 7.3 基址寄存器
 
 ```c
+void enable_percpu(cpu_id_t cpu_id);
 void arch_enable_percpu(cpu_id_t cpu_id);
 vaddr get_per_cpu_base(void);
 ```
+
+| | 说明 |
+|--|------|
+| `enable_percpu` | 编排入口：`arch_enable_percpu` + `percpu(cpu_number)=cpu_id`（`cmain` / `start_secondary_cpu`） |
+| `arch_enable_percpu` | 只装基址寄存器（x86 `MSR_GS_BASE` / aarch64 `TPIDR_EL1`） |
+| `get_per_cpu_base` | 读当前核基址（`percpu()` 内部） |
 
 | | x86_64 | aarch64 |
 |--|--------|---------|
@@ -240,7 +248,7 @@ void clean_per_cpu_region(paddr per_cpu_phy_addr);
 | `calculate` | 线性填 `offset[2…MAX-1]`。 |
 | `clean` | 额外区清零——**不是** memcpy 模板（入参是物理地址，内部自行换虚址）。 |
 
-表值均为**绝对虚拟基址**（§4.1）。`cpu_number`：`DEFINE_PER_CPU`；每核在 `arch_start_core` 写 `per_cpu(cpu_number, cpu_id) = cpu_id`（两架构同款；`irq_space` 注册、TLB flush、IPI 处理等都靠它核对「这就是本核」）。
+表值均为**绝对虚拟基址**（§4.1）。`cpu_number`：`DEFINE_PER_CPU`；每核在 **`enable_percpu`** 写 `percpu(cpu_number) = cpu_id`（`irq_space` 注册、TLB flush、IPI 处理等都靠它核对「这就是本核」）。
 
 ### 7.5 MCS `me`（硬规则）
 
@@ -277,7 +285,8 @@ void clean_per_cpu_region(paddr per_cpu_phy_addr);
 
 ## 11. 变更记录
 
-- 2026-12-13：跨篇引用改为新区号全文件名。SMP 篇裸号改为 `06-00-SMP启动与处理器拓扑.md`；线程篇补全文件名。`cpu_number` 的写入点未改。
+- 2026-12-13：新增公共 `enable_percpu`（`arch_enable` + 写 `cpu_number`）；`arch_start_core()` 无参；x86 `set_gdt` / TSS 改走本核 `percpu()`。
+- 2026-12-13：跨篇引用改为新区号全文件名。SMP 篇裸号改为 `06-00-SMP启动与处理器拓扑.md`；线程篇补全文件名。
 - 2026-11-24：§10 对齐稠密 logical id（不再写「x86 APIC 当下标」）；回链 `06-00-SMP启动与处理器拓扑.md` / E16 关闭。
 
 - 2026-11-19：底子首评批次——§7 opener；§9「测例」→「测试用例」。事实沿用 11-14/15。

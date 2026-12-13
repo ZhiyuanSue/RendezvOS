@@ -69,14 +69,17 @@ error_t sys_init_map(struct pmm *pmm)
         }
         return REND_SUCCESS;
 }
-error_t init_map(struct map_handler *handler, cpu_id_t cpu_id, struct pmm *pmm)
+error_t init_map(struct pmm *pmm)
 {
-        if (!handler || !pmm)
+        struct map_handler *handler = &percpu(Map_Handler);
+        cpu_id_t cpu_id = percpu(cpu_number);
+        size_t alloced_page_number;
+
+        if (!pmm)
                 return -E_IN_PARAM;
         handler->cpu_id = cpu_id;
         handler->pmm = pmm;
         vaddr map_vaddr = map_pages + (vaddr)cpu_id * PAGE_SIZE * 4;
-        size_t alloced_page_number;
         for (int i = 0; i < 4; i++) {
                 handler->map_vaddr[i] = map_vaddr;
                 handler->ppn_cache[i] =

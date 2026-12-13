@@ -24,7 +24,7 @@ extern char _per_cpu_end, _per_cpu_start;
 extern u64 __per_cpu_offset[RENDEZVOS_MAX_CPU_NUMBER];
 
 /**
- * @brief Per-CPU software id (@c DEFINE_PER_CPU); set in @c arch_start_core.
+ * @brief Per-CPU software id (@c DEFINE_PER_CPU); set in @c enable_percpu.
  *
  * Use @c percpu(cpu_number) / @c per_cpu(cpu_number, id)
  */
@@ -57,6 +57,18 @@ extern cpu_id_t cpu_number;
  * @param cpu_id Index into @c __per_cpu_offset (dense logical id)
  */
 void arch_enable_percpu(cpu_id_t cpu_id);
+
+/**
+ * @brief Common bring-up, use @c arch_enable_percpu(@p cpu_id) then
+ *        @c percpu(cpu_number) = @p cpu_id.
+ *
+ * Call from @c cmain / @c start_secondary_cpu before @c virt_mm_init /
+ * @c arch_start_core. After return, @c percpu() and @c percpu(cpu_number)
+ * are both valid on this CPU.
+ *
+ * @param cpu_id Dense logical id (BSP: @c BSP_ID; AP: @c setup_info->cpu_id)
+ */
+void enable_percpu(cpu_id_t cpu_id);
 
 /**
  * @brief Read the current CPU's per-CPU base from the arch register.

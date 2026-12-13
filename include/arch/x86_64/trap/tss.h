@@ -58,7 +58,6 @@ struct TSS {
 #define RSP0_INT_NUM 0
 #define IST1_INT_NUM 1
 
-void prepare_per_cpu_tss(cpu_id_t cpu_id);
-void prepare_per_cpu_tss_desc(union desc* desc_lower, union desc* desc_upper,
-                              cpu_id_t cpu_id);
+void prepare_per_cpu_tss(void);
+void prepare_per_cpu_tss_desc(union desc* desc_lower, union desc* desc_upper);
 #endif

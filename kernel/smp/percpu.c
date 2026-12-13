@@ -8,6 +8,12 @@ DEFINE_PER_CPU(cpu_id_t, cpu_number);
 
 u64 __per_cpu_offset[RENDEZVOS_MAX_CPU_NUMBER];
 
+void enable_percpu(cpu_id_t cpu_id)
+{
+        arch_enable_percpu(cpu_id);
+        percpu(cpu_number) = cpu_id;
+}
+
 /*
 the phy position of per cpu data is placed between kernel end and the pmm data
 we only use RENDEZVOS_MAX_CPU_NUMBER-1

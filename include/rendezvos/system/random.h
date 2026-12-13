@@ -11,7 +11,7 @@
  * - Software step: **only** @c splitmix64() in @c common/rand.h.
  * - This module: per-CPU state; @c random_cpu_init() / @c rand64() / @c rand32().
  *
- * Boot: @c random_cpu_init() once per CPU after @c arch_enable_percpu and
+ * Boot: @c random_cpu_init() once per CPU after @c enable_percpu and
  * @c arch_start_core (@c cmain / @c start_secondary_cpu).
  */
 

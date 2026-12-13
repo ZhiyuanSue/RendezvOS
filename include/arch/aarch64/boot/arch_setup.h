@@ -98,11 +98,13 @@ error_t arch_start_platform(struct setup_info *arch_setup_info);
  * - rendezvos_time_init
  * - init_syscall.
  *
- * @param cpu_id Logical CPU id for this core.
+ * Requires @c enable_percpu already done on this CPU (@c percpu() /
+ * @c cpu_number valid).
+ *
  * @return Always 0
  *
  * @note Distributor must already be up from arch_start_platform on BSP.
  */
-error_t arch_start_core(cpu_id_t cpu_id);
+error_t arch_start_core(void);
 
 #endif

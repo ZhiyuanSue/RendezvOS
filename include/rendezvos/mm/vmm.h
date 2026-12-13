@@ -124,7 +124,10 @@ extern VSpace root_vspace;
 #define boot_stack_size 0x10000
 extern u64 boot_stack_bottom;
 
-error_t init_root_vspace(VSpace* root_vs, cpu_id_t cpu_id);
+/**
+ * @brief BSP-only.
+ */
+error_t init_root_vspace(VSpace* root_vs);
 
 /**
  * @brief Allocate a user VSpace: structure, empty L0 root, radix + shared
@@ -220,16 +223,15 @@ ARCH_PFLAGS_t arch_decode_flags(int entry_level, ENTRY_FLAGS_t ENTRY_FLAGS);
 ENTRY_FLAGS_t arch_encode_flags(int entry_level, ARCH_PFLAGS_t ARCH_PFLAGS);
 
 /**
- * @brief Per-CPU virtual MM bring-up after @c phy_mm_init.
+ * @brief Per-CPU virtual MM bring-up after @c phy_mm_init / @c enable_percpu.
  *
- * BSP also prepares the shared map window, ASID, and root VSpace; APs only
- * initialize their @c Map_Handler. Both set @c current_vspace to
- * @c &root_vspace and run @c kinit. AP requires @p arch_setup_info for the
- * boot stack.
+ * Uses @c percpu(cpu_number) to distinguish BSP vs AP. BSP also prepares the
+ * shared map window, ASID, and root VSpace; APs only initialize their
+ * @c Map_Handler. Both set @c current_vspace to @c &root_vspace and run
+ * @c kinit. AP requires @p arch_setup_info for the boot stack.
  *
- * @param cpu_id            This CPU's id.
- * @param arch_setup_info   Required on AP for stack; BSP may ignore for stack.
+ * @param arch_setup_info Required on AP for stack; BSP may ignore for stack.
  * @return @c REND_SUCCESS or negative error_t.
  */
-error_t virt_mm_init(cpu_id_t cpu_id, struct setup_info* arch_setup_info);
+error_t virt_mm_init(struct setup_info* arch_setup_info);
 #endif

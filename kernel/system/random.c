@@ -6,7 +6,7 @@
  * Per-CPU software state + optional HW fold. Software step is only
  * splitmix64() from common/rand.h.
  *
- * Call random_cpu_init() once per CPU after arch_enable_percpu +
+ * Call random_cpu_init() once per CPU after enable_percpu +
  * arch_start_core (so percpu() and cpu_number are valid).
  */
 

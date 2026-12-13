@@ -48,14 +48,14 @@ void cmain(struct setup_info *arch_setup_info)
         if (arch_cpu_info(arch_setup_info)) {
                 kernel_panic("[ERROR]cmain: arch_cpu_info failed");
         }
-        arch_enable_percpu(BSP_ID);
-        if (virt_mm_init(BSP_ID, arch_setup_info)) {
+        enable_percpu(BSP_ID);
+        if (virt_mm_init(arch_setup_info)) {
                 kernel_panic("[ERROR]cmain: virt_mm_init failed");
         }
         if (arch_start_platform(arch_setup_info)) {
                 kernel_panic("[ERROR]cmain: arch_start_platform failed");
         }
-        if (arch_start_core(BSP_ID)) {
+        if (arch_start_core()) {
                 kernel_panic("[ERROR]cmain: arch_start_core failed");
         }
         random_cpu_init();

@@ -972,8 +972,10 @@ struct mem_allocator tmp_k_alloctor = {
         .buffer_msq = NULL,
         .kfree_page_msq = NULL,
 };
-struct allocator* kinit(int allocator_id)
+struct allocator* kinit(void)
 {
+        int allocator_id = (int)percpu(cpu_number);
+
         if (allocator_id < 0) {
                 pr_error("[ERROR]illegal sp init parameter\n");
                 return NULL;
@@ -1009,14 +1011,13 @@ struct allocator* kinit(int allocator_id)
                                         &k_allocator->groups[i].full_list);
                         }
                 }
-                if (per_cpu(kallocator, allocator_id)) {
+                if (percpu(kallocator)) {
                         pr_error(
                                 "[ERROR]we have already have one allocator with id %d\n",
                                 allocator_id);
                         return NULL;
                 }
-                per_cpu(kallocator, allocator_id) =
-                        (struct allocator*)k_allocator;
+                percpu(kallocator) = (struct allocator*)k_allocator;
                 void* buffer_idle_node = kalloc(
                         (struct allocator*)&tmp_k_alloctor, slot_size[0]);
                 struct object_header* idle_obj_ptr = container_of(

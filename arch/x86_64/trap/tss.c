@@ -5,11 +5,9 @@
 
 DEFINE_PER_CPU(struct TSS, cpu_tss);
 extern u64 boot_stack_bottom;
-void prepare_per_cpu_tss(cpu_id_t cpu_id)
+void prepare_per_cpu_tss(void)
 {
-        set_rsp(&per_cpu(cpu_tss, cpu_id),
-                0,
-                per_cpu(boot_stack_bottom, cpu_id));
+        set_rsp(&percpu(cpu_tss), 0, percpu(boot_stack_bottom));
         union desc_selector tmp_sel = {
                 .rpl = 0,
                 .index = GDT_TSS_LOWER_INDEX,
@@ -17,12 +15,11 @@ void prepare_per_cpu_tss(cpu_id_t cpu_id)
         };
         ltr(&tmp_sel);
 }
-void prepare_per_cpu_tss_desc(union desc* desc_lower, union desc* desc_upper,
-                              cpu_id_t cpu_id)
+void prepare_per_cpu_tss_desc(union desc* desc_lower, union desc* desc_upper)
 {
         SET_TSS_LDT_DESC_LOWER(((*desc_lower).tss_ldt_desc_lower),
-                               (vaddr)(&per_cpu(cpu_tss, cpu_id)),
+                               (vaddr)(&percpu(cpu_tss)),
                                KERNEL_PL);
         SET_TSS_LDT_DESC_UPPER(((*desc_upper).tss_ldt_desc_upper),
-                               (vaddr)(&per_cpu(cpu_tss, cpu_id)));
+                               (vaddr)(&percpu(cpu_tss)));
 }

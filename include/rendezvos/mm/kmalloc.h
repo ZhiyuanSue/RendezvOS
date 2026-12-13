@@ -109,14 +109,13 @@ struct mem_allocator {
 } __attribute__((aligned(sizeof(u64))));
 
 /**
- * @brief Bring up the per-CPU kernel heap for @p allocator_id.
+ * @brief Bring up this CPU's kernel heap (@c percpu(cpu_number) as id).
  *
- * Installs @c per_cpu(kallocator, allocator_id).
+ * Requires @c enable_percpu. Installs @c percpu(kallocator).
  *
- * @param allocator_id CPU id / heap id (must be >= 0; typically equals cpu_id).
  * @return Pointer to the installed @c struct allocator, or NULL on failure
  */
-struct allocator* kinit(int allocator_id);
+struct allocator* kinit(void);
 
 /**
  * @brief Drain this CPU's cross-CPU free queues ( @c kfree_page_msq then

@@ -10,7 +10,7 @@
  * different realization
  */
 #define MM_COMMON                                                       \
-        struct allocator* (*init)(int allocator_id);                    \
+        struct allocator* (*init)(void);                                \
         /*m_alloc must ensure the memory zero-filled*/                  \
         void* (*m_alloc)(struct allocator * allocator_p, size_t Bytes); \
         void (*m_free)(struct allocator * allocator_p, void* p);        \

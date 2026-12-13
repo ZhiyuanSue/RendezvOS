@@ -30,13 +30,14 @@ extern struct map_handler Map_Handler;
 error_t sys_init_map(struct pmm* pmm);
 
 /**
- * @brief Initialize one CPU's Map_Handler slots over the shared map_pages
- * window.
- * @param handler Per-CPU handler (usually &per_cpu(Map_Handler, cpu_id)).
- * @param cpu_id  Slot base = cpu_id * 4 within the 2 MiB window.
- * @param pmm     Zone pmm used to refill @c handler->ppn.
+ * @brief Initialize this CPU's Map_Handler over the shared map_pages window.
+ *
+ * Requires @c enable_percpu: uses @c &percpu(Map_Handler) and
+ * @c percpu(cpu_number) (slot base = cpu_number * 4).
+ *
+ * @param pmm Zone pmm used to refill @c handler->ppn_cache.
  */
-error_t init_map(struct map_handler* handler, cpu_id_t cpu_id, struct pmm* pmm);
+error_t init_map(struct pmm* pmm);
 /**
  * @brief Map or update @p vpn → @p ppn in @p vs page tables.
  *

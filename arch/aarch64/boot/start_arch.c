@@ -342,12 +342,9 @@ error_t arch_start_platform(struct setup_info *arch_setup_info)
  * @brief the arch_start_core function is used for each core start,
  * arch_start_platform only start once, but the arch_start_cpu start for each
  * core
- * @param cpu_id point out which cpu core we try to start
  */
-error_t arch_start_core(cpu_id_t cpu_id)
+error_t arch_start_core(void)
 {
-        /*write in the cpuid*/
-        per_cpu(cpu_number, cpu_id) = cpu_id;
         isb();
         init_interrupt();
         gic.init_cpu_interface();

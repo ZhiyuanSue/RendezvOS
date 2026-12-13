@@ -41,7 +41,7 @@ drain 顺序：先清 `kfree_page_msq`，再清 `buffer_msq`。触发点有两�
 
 ## 3. 分层与调用方
 
-用法是 `percpu(kallocator)->m_alloc / m_free`（没有单独导出的全局 `kalloc()` 符号）。`kinit(cpu_id)` 在 `virt_mm_init` 里调用。线程、IPC、port、page_slice 都从这份堆分配。
+用法是 `percpu(kallocator)->m_alloc / m_free`（没有单独导出的全局 `kalloc()` 符号）。`kinit()` 在 `virt_mm_init` 里调用。线程、IPC、port、page_slice 都从这份堆分配。
 
 ---
 
@@ -100,7 +100,7 @@ struct mem_group {
 
 ```c
 #define MM_COMMON                                                       \
-        struct allocator *(*init)(int allocator_id);                    \
+        struct allocator *(*init)(void);                                \
         void *(*m_alloc)(struct allocator * allocator_p, size_t Bytes); \
         void (*m_free)(struct allocator * allocator_p, void *p);        \
         i64 allocator_id
@@ -168,7 +168,7 @@ struct mem_allocator {
 
 | 阶段 | 顺序 |
 |------|------|
-| 每核启动 | `virt_mm_init` 内调 **`kinit(cpu_id)`** 后，`per_cpu(kallocator, cpu_id)` 可用 |
+| 每核启动 | `virt_mm_init` 内调 **`kinit()`** 后，`percpu(kallocator)` 可用 |
 | 运行期分配 | **`percpu(kallocator)->m_alloc(a, n)`**：入口先 **`mem_allocator_remote_frees`**，再走小对象或整页路径；成功则载荷已清零 |
 | 运行期释放 | **`percpu(kallocator)->m_free(a, p)`**：先 remote_frees，再按是否 4 KiB 对齐分流（见下） |
 | 调度旁路 drain | **`kalloc_process_cross_cpu_frees()`**（`schedule` 调用）：对本核再执行一次 remote_frees |
@@ -179,7 +179,7 @@ struct mem_allocator {
 
 ```c
 struct allocator {
-        struct allocator *(*init)(int allocator_id);
+        struct allocator *(*init)(void);
         void *(*m_alloc)(struct allocator *a, size_t Bytes); /* 成功须清零 */
         void  (*m_free)(struct allocator *a, void *p);
         i64 allocator_id;
@@ -189,6 +189,7 @@ struct allocator {
 
 | 接口 | 说明 |
 |------|------|
+| `init` | 初始化公开接口。 |
 | `m_alloc(a, Bytes)` | 合法：`1 ≤ Bytes ≤ MIDDLE_PAGE_SIZE`（2 MiB）；否则 NULL。`Bytes > 2048`（`slot_size[11]`）走整页，其余走 chunk/`_k_alloc`——路径步骤见 §6.1。成功载荷已清零；失败 NULL。 |
 | `m_free(a, p)` | 按指针是否页对齐分流（整页查 radix owner，小对象读 `object_header.allocator_id`）——步骤见 §6.2。`a`/`p` 为空则记录日志返回。 |
 | `allocator_id` | 与 CPU id 对齐；写入小对象 header / chunk。 |
@@ -198,13 +199,13 @@ struct allocator {
 ### 7.3 初始化与 drain（`kmalloc.h`）
 
 ```c
-struct allocator *kinit(int allocator_id);
+struct allocator *kinit(void);
 void kalloc_process_cross_cpu_frees(void);
 ```
 
 | 接口 | 说明 |
 |------|------|
-| `kinit` | `allocator_id < 0` 返回 NULL。用静态 `tmp_k_alloctor` 自举真正的 `mem_allocator` 与两条 MSQ，装入 `per_cpu(kallocator, id)`。同 id 已存在时返回 NULL。 |
+| `kinit` | 用静态 `tmp_k_alloctor` 自举真正的 `mem_allocator` 与两条 MSQ，装入 `percpu(kallocator)`。本核已有堆时返回 NULL。 |
 | `kalloc_process_cross_cpu_frees` | 对本核 `kallocator` 调 `mem_allocator_remote_frees`；`kallocator` 为空则 no-op。 |
 
 尺寸常量（实现）：`slot_size[] = {8…2048}` 共 `MAX_GROUP_SLOTS`(12)；`PAGE_PER_CHUNK == 4`。整页路径 **禁止** `mm_user_utils_*`（只操作 `root_vspace`）。
@@ -244,6 +245,7 @@ make ARCH=x86_64 config && make all && make run
 
 ## 11. 变更记录
 
+- 2026-12-13：`kinit()` / `allocator.init` 改为无参；本核堆 id 取 `percpu(cpu_number)`；安装到 `percpu(kallocator)`。
 - 2026-12-13：交叉引用改为新区号全名。§4 `page_chunk_node` 嵌 `struct region reg`（RB 键为 `reg.addr`，`len` 为页数）。§10 去掉「需要注意」。
 - 2026-11-20：结构债清理——§7.2 `m_alloc` / `m_free` 行与 §6.1 / §6.2 步骤重复：§7.2 保留尺寸门禁、返回值等契约事实，路径步骤改交叉引用 §6。技术内容未动。
 - 2026-11-19：底子重评批次——纠正 §7「与 kalloc/kfree 核对」与「无 kalloc 符号」自相矛盾；篇首引用缩号；drain 行去掉 ≡。

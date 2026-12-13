@@ -89,18 +89,18 @@ static void init_syscall(void)
         /*set the MSR_IA32_LSTAR register*/
         arch_set_syscall_entry();
 }
-static void set_gdt(cpu_id_t cpu_id)
+static void set_gdt(void)
 {
-        union desc *per_cpu_gdt = per_cpu(gdt, cpu_id);
+        union desc *cpu_gdt = percpu(gdt);
+
         /*gdt*/
-        prepare_per_cpu_new_gdt(&per_cpu(gdt_desc, cpu_id), per_cpu_gdt);
-        lgdt(&per_cpu(gdt_desc, cpu_id));
+        prepare_per_cpu_new_gdt(&percpu(gdt_desc), cpu_gdt);
+        lgdt(&percpu(gdt_desc));
         /*tss*/
-        prepare_per_cpu_tss_desc(&((per_cpu_gdt)[GDT_TSS_LOWER_INDEX]),
-                                 &((per_cpu_gdt)[GDT_TSS_UPPER_INDEX]),
-                                 cpu_id);
+        prepare_per_cpu_tss_desc(&cpu_gdt[GDT_TSS_LOWER_INDEX],
+                                 &cpu_gdt[GDT_TSS_UPPER_INDEX]);
         /*user*/
-        perpare_per_cpu_user_gdt(per_cpu_gdt);
+        perpare_per_cpu_user_gdt(cpu_gdt);
 }
 error_t prepare_arch(struct setup_info *arch_setup_info)
 {
@@ -220,15 +220,13 @@ arch_start_platform_error:
  * @brief the arch_start_core function is used for each core start,
  * arch_start_platform only start once, but the arch_start_cpu start for each
  * core
- * @param cpu_id point out which cpu core we try to start
  */
-error_t arch_start_core(cpu_id_t cpu_id)
+error_t arch_start_core(void)
 {
-        set_gdt(cpu_id);
+        set_gdt();
         wrmsr(MSR_KERNEL_GS_BASE, 0);
-        per_cpu(cpu_number, cpu_id) = cpu_id;
         /*table_indicator = 1  will cause #GP*/
-        prepare_per_cpu_tss(cpu_id);
+        prepare_per_cpu_tss();
 
         init_interrupt();
         init_irq();

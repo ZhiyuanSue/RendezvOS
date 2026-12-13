@@ -99,9 +99,11 @@ error_t arch_start_platform(struct setup_info *arch_setup_info);
 /**
  * @brief Per-CPU arch bring-up (BSP and each AP).
  *
- * @param cpu_id Logical CPU id.
+ * Requires @c enable_percpu already done on this CPU (@c percpu() /
+ * @c cpu_number valid).
+ *
  * @return Always 0.
  */
-error_t arch_start_core(cpu_id_t cpu_id);
+error_t arch_start_core(void);
 
 #endif

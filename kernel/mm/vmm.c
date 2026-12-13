@@ -103,9 +103,9 @@ static void free_user_vs_structure(VSpace* vs)
                 cpu_kallocator->m_free(cpu_kallocator, (void*)vs);
 }
 
-error_t init_root_vspace(VSpace* root_vs, cpu_id_t cpu_id)
+error_t init_root_vspace(VSpace* root_vs)
 {
-        struct map_handler* h = &per_cpu(Map_Handler, cpu_id);
+        struct map_handler* h = &percpu(Map_Handler);
 
         root_vs->pmm = mem_zones[ZONE_NORMAL].pmm;
 
@@ -682,10 +682,11 @@ error_t del_vspace(VSpace** vs)
         return ret;
 }
 
-error_t virt_mm_init(cpu_id_t cpu_id, struct setup_info* arch_setup_info)
+error_t virt_mm_init(struct setup_info* arch_setup_info)
 {
         error_t e;
         struct pmm* pmm = mem_zones[ZONE_NORMAL].pmm;
+        cpu_id_t cpu_id = percpu(cpu_number);
 
         if (!pmm)
                 return -E_IN_PARAM;
@@ -694,30 +695,29 @@ error_t virt_mm_init(cpu_id_t cpu_id, struct setup_info* arch_setup_info)
                 e = sys_init_map(pmm);
                 if (e != REND_SUCCESS)
                         return e;
-                e = init_map(&per_cpu(Map_Handler, cpu_id), cpu_id, pmm);
+                e = init_map(pmm);
                 if (e != REND_SUCCESS)
                         return e;
                 asid_init();
 
                 memset(&root_vspace, 0, sizeof(struct VSpace));
 
-                e = init_root_vspace(&root_vspace, cpu_id);
+                e = init_root_vspace(&root_vspace);
                 if (e != REND_SUCCESS)
                         return e;
 
-                per_cpu(boot_stack_bottom, cpu_id) =
+                percpu(boot_stack_bottom) =
                         (vaddr)(&boot_stack) + boot_stack_size;
         } else {
                 if (!arch_setup_info)
                         return -E_IN_PARAM;
-                e = init_map(&per_cpu(Map_Handler, cpu_id), cpu_id, pmm);
+                e = init_map(pmm);
                 if (e != REND_SUCCESS)
                         return e;
-                per_cpu(boot_stack_bottom, cpu_id) =
-                        arch_setup_info->ap_boot_stack_ptr;
+                percpu(boot_stack_bottom) = arch_setup_info->ap_boot_stack_ptr;
         }
-        per_cpu(current_vspace, cpu_id) = &root_vspace;
-        if (!kinit((int)cpu_id))
+        percpu(current_vspace) = &root_vspace;
+        if (!kinit())
                 return -E_RENDEZVOS;
         /* kinit initializes per-CPU radix tree and kernel heap allocator.
          * VSpace registration is handled separately. */
