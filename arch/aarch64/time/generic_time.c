@@ -2,8 +2,6 @@
 #include <arch/aarch64/gic/gic.h>
 #include <arch/aarch64/sync/barrier.h>
 #include <arch/aarch64/trap/trap.h>
-#include <modules/dtb/dev_tree.h>
-#include <modules/dtb/dtb_ops.h>
 #include <modules/log/log.h>
 #include <rendezvos/device/device.h>
 #include <rendezvos/system/panic.h>
@@ -13,9 +11,9 @@ u64 timer_freq;
 
 static u32 timer_irq_num; /* 0 = not probed; IRQ trap ids are ≥ 64 */
 
-static const struct dtb_device_id arch_timer_dtb_match[] = {
-        {.compatible = "arm,armv8-timer"},
-        {/*sentinel*/},
+static const struct device_match arch_timer_match[] = {
+        { .type = DEVICE_MATCH_DT_COMPAT, .str = "arm,armv8-timer" },
+        { .type = DEVICE_MATCH_END },
 };
 
 /**
@@ -23,8 +21,6 @@ static const struct dtb_device_id arch_timer_dtb_match[] = {
  */
 u32 arch_get_timer_irq_num(bool is_bsp)
 {
-        const struct dtb_device_id *match;
-        struct dtb_device_node *node;
         struct device_node *dev_node;
         if (timer_irq_num)
                 return timer_irq_num;
@@ -32,11 +28,10 @@ u32 arch_get_timer_irq_num(bool is_bsp)
         if (!is_bsp)
                 goto fail;
 
-        node = dtb_find_matching_node(NULL, arch_timer_dtb_match, &match);
-        if (!node || !match)
+        dev_node = device_find_matching(NULL, arch_timer_match, NULL);
+        if (!dev_node)
                 goto fail;
 
-        dev_node = &node->dev_node;
         error_t err = device_prepare(dev_node, ARCH_TIMER_NS_PHYS);
         if (err != REND_SUCCESS)
                 goto fail;

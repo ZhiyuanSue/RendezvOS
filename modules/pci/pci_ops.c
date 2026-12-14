@@ -411,8 +411,21 @@ static error_t pci_ops_disable_hw(struct device_node *dev)
         return 0;
 }
 
+static bool pci_ops_match(struct device_node *dev,
+                          const struct device_match *target)
+{
+        if (!target || target->type != DEVICE_MATCH_PCI)
+                return false;
+        struct pci_node *pci = device_to_pci(dev);
+        if (!pci)
+                return false;
+        return pci->vendor_id == target->vendor
+               && pci->device_id == target->device;
+}
+
 const struct device_ops pci_device_ops = {
         .fill = pci_ops_fill,
         .enable_hw = pci_ops_enable_hw,
         .disable_hw = pci_ops_disable_hw,
+        .match = pci_ops_match,
 };

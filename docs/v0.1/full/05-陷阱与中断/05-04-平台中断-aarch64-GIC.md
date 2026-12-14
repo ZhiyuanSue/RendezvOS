@@ -340,7 +340,7 @@ GICC_PMR = 0xff
 GICC_CTLR = ENABLE_GROUP1
 ```
 
-于是 **timer 所用 PPI、IPI SGI0 在硬件上已能到达本核**；软件还须 `register_irq_handler` 才不会 panic——IPI 在 `smp_ipi_init` 注册，timer 在通用层 `rendezvos_time_init` 里注册（内部经 `arch_get_timer_irq_num` 拿 PPI）。注意 SGI/PPI **没有** `irq_enable` / `irq_disable` 门面：它们在这里被结构性 unmask，完全不走 irq_space。unmask 与注册之间的窗口无害——timer 源（CNTP_CTL）要等注册之后才启动，`smp_ipi_init` 之前也没有核会向本核发 IPI。
+于是 **timer 所用 PPI、IPI SGI0 在硬件上已能到达本核**；软件还须 `register_irq_handler` 才不会 panic——IPI 在 `smp_ipi_init` 注册，timer 在通用层 `rendezvos_time_init` 里注册（内部经 `arch_get_timer_irq_num` 拿 PPI）。注意 SGI/PPI **没有** `irq_enable` / `irq_disable` 路径：它们在这里被结构性 unmask，完全不走 irq_space。unmask 与注册之间的窗口无害——timer 源（CNTP_CTL）要等注册之后才启动，`smp_ipi_init` 之前也没有核会向本核发 IPI。
 
 ### 5.4 Group0 / Group1 与 Security
 
@@ -394,7 +394,7 @@ GICv2 最多按 8 个 core 来理解 SGI 的 CPUID 字段；同一 SGI 号可以
 
 ### 6.3 `compatible`（`gic_probe` 表）
 
-`gic.c` 按表依次 `dtb_node_find_by_compatible`：**先**常见 GICv2（`arm,cortex-a15-gic` / `a7` / `a9` / `gic-400` / `arm11mp-gic`），**再** `arm,gic-v3`（识别但 `gic_v3_bind` 返回失败——v0.1 无真驱动）。**bind 失败则清 `gic` 并继续下一表项**；全部失败 → `-E_REND_NOFOUND`。`arch_start_platform` 检查返回值。
+`gic.c` 按表依次 `device_find_matching`（`DEVICE_MATCH_DT_COMPAT`）：**先**常见 GICv2（`arm,cortex-a15-gic` / `a7` / `a9` / `gic-400` / `arm11mp-gic`），**再** `arm,gic-v3`（识别但 `gic_v3_bind` 返回失败——v0.1 无真驱动）。**bind 失败则清 `gic` 并继续下一表项**；全部失败 → `-E_REND_NOFOUND`。`arch_start_platform` 检查返回值。
 
 ---
 
@@ -556,6 +556,7 @@ bool gic.intid_is_pending(u32 intid);
 
 ## 13. 变更记录
 
+- 2026-12-14：§6.3 `gic_probe` 发现改 `device_find_matching`（不再 `dtb_node_find_by_compatible`）。
 - 2026-12-13：§5.5 表后字面量 `\1\n---\n\n\2` 恢复为分隔线与 `## 6. 数据结构与不变量（软件侧）`。
 - 2026-12-13：跨篇引用改为新区号全文件名。SPI checklist 的 `global_irq_id` 记为 INTID，与 `irq_space_gic_spi.c` 一致（`global_irq_id_base = GIC_SPI_START`）。`NR_ARCH_LOCAL_IRQ` 仍是 `AARCH64_IRQ_TO_TRAP_ID(GIC_SPI_START)`，即 96。
 - 2026-11-30：`gic_probe` bind 失败改 `continue`；`nr_spi` 对齐 TYPER；`GICC_CTLR` 只写 Group1 enable（注释说明 EOImodeNS 随之为 0）。

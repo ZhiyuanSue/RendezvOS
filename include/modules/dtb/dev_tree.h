@@ -38,31 +38,6 @@ struct property {
 
 void print_dtb_device_tree(struct dtb_device_node *node);
 
-/*device node part: search a node*/
-enum dtb_node_find_way {
-        _dtb_node_find_by_name = 1,
-        _dtb_node_find_by_type = 2,
-        _dtb_node_find_by_compatible = 3,
-};
-/**
- * @brief DFS find by node name. @p node NULL → DTB side of @c dev_root.
- */
-struct dtb_device_node *dtb_node_find_by_name(struct dtb_device_node *node,
-                                              char *dev_node_name);
-/**
- * @brief Find by device_type property string. NULL node → DTB @c dev_root.
- */
-struct dtb_device_node *dtb_node_find_by_type(struct dtb_device_node *node,
-                                              char *type_name);
-/**
- * @brief Find by compatible: exact match per NUL-separated list entry.
- *
- * Succeeds only when the search string equals one full list entry (both end
- * at `\0`). Prefix-style matches do not hit.
- */
-struct dtb_device_node *
-dtb_node_find_by_compatible(struct dtb_device_node *node,
-                            char *compatible_name);
 struct dtb_device_node *dtb_node_get_first_child(struct dtb_device_node *node);
 struct dtb_device_node *dtb_node_get_sibling(struct dtb_device_node *node);
 /**

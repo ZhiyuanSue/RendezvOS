@@ -9,6 +9,19 @@ struct trap_frame;
 
 extern struct device_node *dev_root;
 
+/**
+ * @brief Walk @c dev_root (DFS) for the first node matching @p matches.
+ *
+ * @p from NULL starts at @c dev_root; non-NULL continues **after** @p from
+ * (so a loop can pass the previous hit). No reference counting — borrow only
+ * while the firmware tree lives. Wrong-kind table entries are skipped via
+ * @c ops->match.
+ */
+struct device_node *
+device_find_matching(struct device_node *from,
+                     const struct device_match *matches,
+                     const struct device_match **hit);
+
 error_t device_prepare(struct device_node *dev, u32 irq_index);
 
 /**

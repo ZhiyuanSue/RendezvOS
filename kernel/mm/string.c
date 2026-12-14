@@ -111,6 +111,9 @@ size_t strlen(const char *str)
         const char *s = str;
         u64 addr = (u64)s;
 
+		if (!str)
+                return 0;
+
         while (addr & 7) {
                 if (*s == '\0')
                         return s - str;
@@ -130,6 +133,44 @@ size_t strlen(const char *str)
                 }
         }
 }
+
+size_t strlen_s(const char *str, size_t n)
+{
+        const char *s = str;
+        const char *end = str + n;
+        u64 addr = (u64)s;
+
+        if (!str || n == 0)
+                return 0;
+
+        while ((addr & 7) && s < end) {
+                if (*s == '\0')
+                        return s - str;
+                s++;
+                addr++;
+        }
+
+        const u64 *word_ptr = (const u64 *)s;
+        while ((const char *)(word_ptr + 1) <= end) {
+                u64 word = *word_ptr++;
+                if (has_zero(word)) {
+                        const char *byte_ptr = (const char *)(word_ptr - 1);
+                        for (int i = 0; i < 8; i++) {
+                                if (byte_ptr[i] == '\0')
+                                        return byte_ptr + i - str;
+                        }
+                }
+        }
+
+        s = (const char *)word_ptr;
+        while (s < end) {
+                if (*s == '\0')
+                        return s - str;
+                s++;
+        }
+        return n;
+}
+
 int strcmp(const char *str1, const char *str2)
 {
         const unsigned char *p1 = (const unsigned char *)str1;

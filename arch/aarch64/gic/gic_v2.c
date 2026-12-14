@@ -252,6 +252,7 @@ error_t gic_v2_bind(struct dtb_device_node *node)
         gicc = device_get_mmio(&node->dev_node, 1);
         if (!gicd || !gicc) {
                 print("[ GIC ] GICv2 needs distributor + cpuiface reg\n");
+                (void)device_unprepare(&node->dev_node);
                 return -E_RENDEZVOS;
         }
 

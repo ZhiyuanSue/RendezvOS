@@ -8,29 +8,6 @@
 
 static const void *dtb_ops_fdt;
 
-struct dtb_device_node *
-dtb_find_matching_node(struct dtb_device_node *from,
-                       const struct dtb_device_id *matches,
-                       const struct dtb_device_id **match_out)
-{
-        const struct dtb_device_id *id;
-        struct dtb_device_node *node;
-
-        if (!matches)
-                return NULL;
-
-        for (id = matches; id->compatible; id++) {
-                node = dtb_node_find_by_compatible(from,
-                                                   (char *)id->compatible);
-                if (node) {
-                        if (match_out)
-                                *match_out = id;
-                        return node;
-                }
-        }
-        return NULL;
-}
-
 void dtb_set_fdt(const void *fdt)
 {
         dtb_ops_fdt = fdt;
@@ -95,8 +72,84 @@ static error_t dtb_ops_fill(struct device_node *dev, u32 irq_index)
         return 0;
 }
 
+/** Per-node: compatible list has exact NUL-separated entry @p compatible. */
+static bool dtb_match_compat(const struct dtb_device_node *node,
+                             const char *compatible)
+{
+        struct property *prop;
+        const char *property_name =
+                property_types[PROPERTY_TYPE_COMPATIBLE].property_string;
+        char *p;
+        char *end;
+
+        if (!node || !compatible)
+                return false;
+        prop = dtb_node_find_property(node,
+                                      (char *)property_name,
+                                      (int)strlen(property_name) + 1);
+        if (!prop || !prop->data)
+                return false;
+
+        /*
+         * DT "compatible" is a NUL-separated string list in [data, data+len).
+         */
+        p = prop->data;
+        end = p + prop->len;
+        while (p < end) {
+                size_t max_len = (size_t)(end - p);
+                size_t entry_len = strlen_s(p, max_len);
+
+                if (entry_len == max_len)
+                        break; /* no terminating NUL in remaining blob */
+                if (!strcmp(p, compatible))
+                        return true;
+                p += entry_len + 1;
+        }
+        return false;
+}
+
+static bool dtb_match_device_type(const struct dtb_device_node *node,
+                                  const char *type_name)
+{
+        struct property *prop;
+
+        const char *property_name =
+                property_types[PROPERTY_TYPE_DEVICE_TYPE].property_string;
+
+        if (!node || !type_name)
+                return false;
+        prop = dtb_node_find_property(node,
+                                      (char *)property_name,
+                                      (int)strlen(property_name) + 1);
+        return prop && prop->data && !strcmp(prop->data, type_name);
+}
+
+static bool dtb_ops_match(struct device_node *dev,
+                          const struct device_match *target)
+{
+        struct dtb_device_node *node;
+
+        if (!target || !target->str)
+                return false;
+        node = device_to_dtb_node(dev);
+        if (!node)
+                return false;
+
+        switch (target->type) {
+        case DEVICE_MATCH_DT_COMPAT:
+                return dtb_match_compat(node, target->str);
+        case DEVICE_MATCH_DT_NAME:
+                return node->name && !strcmp(node->name, target->str);
+        case DEVICE_MATCH_DT_TYPE:
+                return dtb_match_device_type(node, target->str);
+        default:
+                return false;
+        }
+}
+
 const struct device_ops dtb_device_ops = {
         .fill = dtb_ops_fill,
         .enable_hw = NULL,
         .disable_hw = NULL,
+        .match = dtb_ops_match,
 };

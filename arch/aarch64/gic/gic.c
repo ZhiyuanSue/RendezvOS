@@ -1,9 +1,9 @@
 #include <arch/aarch64/gic/gic.h>
 #include <arch/aarch64/gic/gic_v2.h>
 #include <arch/aarch64/gic/gic_v3.h>
-#include <modules/dtb/dev_tree.h>
 #include <modules/log/log.h>
 #include <common/string.h>
+#include <rendezvos/device/device.h>
 
 struct gic_chip gic;
 
@@ -71,8 +71,14 @@ error_t gic_probe(void)
 {
         for (const struct gic_dt_driver *drv = gic_dt_drivers; drv->compatible;
              drv++) {
-                struct dtb_device_node *node = dtb_node_find_by_compatible(
-                        NULL, (char *)drv->compatible);
+                const struct device_match matches[] = {
+                        { .type = DEVICE_MATCH_DT_COMPAT,
+                          .str = drv->compatible },
+                        { .type = DEVICE_MATCH_END },
+                };
+                struct device_node *dev =
+                        device_find_matching(NULL, matches, NULL);
+                struct dtb_device_node *node = device_to_dtb_node(dev);
 
                 if (!node)
                         continue;

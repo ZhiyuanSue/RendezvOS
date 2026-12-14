@@ -5,25 +5,6 @@
 struct dtb_device_node;
 
 /**
- * Compatible match table entry (+ optional driver data).
- * Tables end with compatible == NULL.
- */
-struct dtb_device_id {
-        const char *compatible;
-        const void *data;
-};
-
-/**
- * @brief Walk @p matches; return first hit via @c dtb_node_find_by_compatible.
- * @param from Start node (NULL → DTB @c dev_root)
- * @param match_out Optional: set to the matching table entry
- */
-struct dtb_device_node *
-dtb_find_matching_node(struct dtb_device_node *from,
-                       const struct dtb_device_id *matches,
-                       const struct dtb_device_id **match_out);
-
-/**
  * @brief Remember the FDT blob for later @c dtb_read_reg ,
  * called at tree build.
  */

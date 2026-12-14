@@ -36,6 +36,26 @@ struct dev_res {
 
 struct device_ops;
 
+/**
+ * Firmware match key for @c device_find_matching (not a new id space).
+ * Tables end with @c DEVICE_MATCH_END.
+ */
+enum device_match_type {
+        DEVICE_MATCH_END = 0,
+        DEVICE_MATCH_PCI = 1,
+        DEVICE_MATCH_DT_COMPAT = 2, /* DT compatible string list entry */
+        DEVICE_MATCH_DT_NAME = 3, /* DT node name */
+        DEVICE_MATCH_DT_TYPE = 4, /* DT device_type property */
+};
+
+struct device_match {
+        enum device_match_type type;
+        u16 vendor; /* DEVICE_MATCH_PCI */
+        u16 device; /* DEVICE_MATCH_PCI */
+        const char *str; /* DT_COMPAT / DT_NAME / DT_TYPE */
+        const void *data; /* optional cookie for the caller */
+};
+
 struct device_node {
         struct tree_node node;
         const struct device_ops *ops;
@@ -46,6 +66,7 @@ struct device_ops {
         error_t (*fill)(struct device_node *dev, u32 index);
         error_t (*enable_hw)(struct device_node *dev);
         error_t (*disable_hw)(struct device_node *dev);
+        bool (*match)(struct device_node *dev, const struct device_match *target);
 };
 
 #endif /* _RENDEZVOS_DEVICE_TYPES_H_ */

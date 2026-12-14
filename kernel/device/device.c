@@ -13,6 +13,41 @@ struct device_node *dev_root;
 /* Defined per-arch in device/irq_route.c; only called from this file. */
 error_t arch_device_irq_route(struct device_node *dev, u32 specifier_index);
 
+struct device_node *
+device_find_matching(struct device_node *from,
+                     const struct device_match *matches,
+                     const struct device_match **hit)
+{
+        struct tree_node *node;
+        const struct device_match *candidate;
+
+        if (!matches || !dev_root)
+                return NULL;
+        if (hit)
+                *hit = NULL;
+
+        if (!from)
+                node = &dev_root->node;
+        else
+                node = tree_node_get_next(&from->node);
+
+        for (; node; node = tree_node_get_next(node)) {
+                struct device_node *dev =
+                        container_of(node, struct device_node, node);
+
+                if (!dev->ops || !dev->ops->match)
+                        continue;
+                for (candidate = matches; candidate->type != DEVICE_MATCH_END; candidate++) {
+                        if (!dev->ops->match(dev, candidate))
+                                continue;
+                        if (hit)
+                                *hit = candidate;
+                        return dev;
+                }
+        }
+        return NULL;
+}
+
 static error_t device_fill(struct device_node *dev, u32 irq_index)
 {
 #define DEVICE_RES_SCRATCH_BYTES         \
@@ -107,13 +142,13 @@ static error_t device_mmio_enable(struct device_node *dev)
                 return REND_SUCCESS;
 
         for (i = 0; i < dev->res->n_mmio; i++) {
-                struct dev_mmio *m = &dev->res->mmios[i];
+                struct dev_mmio *mmio_region = &dev->res->mmios[i];
 
-                if (!m->len)
+                if (!mmio_region->len)
                         continue;
-                if (m->vaddr)
+                if (mmio_region->vaddr)
                         continue;
-                err = device_map_mmio(m->paddr, m->len, m);
+                err = device_map_mmio(mmio_region->paddr, mmio_region->len, mmio_region);
                 if (err != REND_SUCCESS)
                         return err;
         }
@@ -152,12 +187,12 @@ error_t device_unprepare(struct device_node *dev)
                 err = dev->ops->disable_hw(dev);
 
         for (u32 i = 0; i < dev->res->n_mmio; i++) {
-                struct dev_mmio *m = &dev->res->mmios[i];
+                struct dev_mmio *mmio_region = &dev->res->mmios[i];
 
-                if (!m->len || !m->vaddr)
+                if (!mmio_region->len || !mmio_region->vaddr)
                         continue;
-                (void)unmap_kernel_mmio_range(m->vaddr, (size_t)m->len);
-                m->vaddr = 0;
+                (void)unmap_kernel_mmio_range(mmio_region->vaddr, (size_t)mmio_region->len);
+                mmio_region->vaddr = 0;
         }
 
         cpu_kallocator = percpu(kallocator);

@@ -4,7 +4,7 @@ v0.1 · 2026-12-13（对齐现行代码；后续仍会小改）
 
 本篇描述：`device_node` / `device_ops` / `dev_res`，以及驱动侧唯一打开入口 `device_prepare`。固件树（PCI / DTB）仍分家；公共层只统一「打开资源 + 可选绑中断」。本区阅读序在 `09-00-ACPI与MADT-x86_64.md` 之后、`09-02-DTB与设备树-aarch64.md` 之前。
 
-权威头文件：`include/rendezvos/device/device_types.h`（布局）、`include/rendezvos/device/device.h`（门面 API + `dev_root`）。`common/irq_attr.h` 管 trigger/polarity。决策见 `doc/ai/DECISIONS.md`（E17 / prepare / route）。
+权威头文件：`include/rendezvos/device/device_types.h`（布局）、`include/rendezvos/device/device.h`（公开 API + `dev_root`）。`common/irq_attr.h` 管 trigger/polarity。决策见 `doc/ai/DECISIONS.md`（E17 / prepare / route）。
 
 ---
 
@@ -12,26 +12,29 @@ v0.1 · 2026-12-13（对齐现行代码；后续仍会小改）
 
 ```text
 驱动 / arch probe
-    device_prepare(dev, irq_index)     // 打开：fill → route → MMIO arena map
-    device_get_mmio(dev, i)            // prepare 后取窗
-    device_request_irq / release_irq   // 投递（prepare 不占向量）
-    device_unprepare(dev)              // disable_hw + unmap MMIO + free res
+    device_find_matching(from, matches, &hit)  // 发现：按固件键扫 dev_root
+    device_prepare(dev, irq_index)             // 打开资源：fill → route → MMIO map
+    device_get_mmio(dev, i)                    // prepare 后取窗
+    device_request_irq / release_irq           // 投递（prepare 不占向量）
+    device_unprepare(dev)                      // disable_hw + unmap MMIO + free res
         │
-        ├─ device_ops.fill / enable_hw / disable_hw
-        ├─ arch_device_irq_route         // 每 arch device/irq_route.c
-        └─ trap 原语                     // request_irq 内组合
+        ├─ device_ops.match / fill / enable_hw / disable_hw
+        ├─ arch_device_irq_route                 // 每 arch device/irq_route.c
+        └─ trap 原语                             // request_irq 内组合
 ```
 
 | 角色 | 做什么 | 不做什么 |
 |------|--------|----------|
-| **驱动** | `prepare` / `unprepare` / `get_mmio` / `request`·`release_irq` | 不调 `ops->…`、不调 `arch_device_irq_route` |
-| **`device_ops`** | 固件 → `dev_res`（MMIO + 暂存 irq） | 不做平台 Line/cells→GSI/INTID |
+| **驱动** | `find_matching` / `prepare` / `unprepare` / `get_mmio` / `request`·`release_irq` | 不调 `ops->…`、不调 `arch_device_irq_route`；发现不必点名 `pci_*` / `dtb_*` |
+| **`device_ops`** | `match`（本节点是否命中一条 `device_match`）；固件 → `dev_res` | 不做平台 Line/cells→GSI/INTID；不发明新 id 空间 |
 | **`arch_device_irq_route`** | 覆盖 `hwirq` 为平台号 + sense | 不见于公开头；仅 `device.c` 调用 |
 | **trap** | `irq_global_alloc` / handler / enable | 不做设备编排 |
 
+**发现（唯一走树入口）：** `device_find_matching` DFS 扫 `dev_root`；`from == NULL` 从根起，非 NULL 从该节点**之后**继续；只借指针（无 get-put）。每节点由 `ops->match` 判断。`struct device_match`：`DEVICE_MATCH_PCI`（vendor/device）、`DEVICE_MATCH_DT_COMPAT` / `DT_NAME` / `DT_TYPE`（共用字段 `str`），表以 `DEVICE_MATCH_END` 结尾。固件模块**不再**提供自带走树的 `find_by_*` / `pci_get_device`。DT `compatible` string list 的有界逐条匹配见 `09-02` §4.3（`strlen_s`）。
+
 身份：`dev->ops == &pci_device_ops` / `&dtb_device_ops`，再 `container_of`。无 kind 标志。建树时写 `dev_node.ops = &…_device_ops`（无 `device_set_ops`）。
 
-布局类型在 `device_types.h`；门面与 `dev_root` 在 `device.h`。firmware 模块 include `device_types.h`；需要 `dev_root` 时再 include `device.h`。
+布局类型在 `device_types.h`；公开 API 与 `dev_root` 在 `device.h`。firmware 模块 include `device_types.h`；需要 `dev_root` 时再 include `device.h`。
 
 ---
 
@@ -42,6 +45,7 @@ struct device_ops {
         error_t (*fill)(struct device_node *dev, u32 index);
         error_t (*enable_hw)(struct device_node *dev);
         error_t (*disable_hw)(struct device_node *dev);
+        bool (*match)(struct device_node *dev, const struct device_match *target);
 };
 
 struct device_node {
@@ -134,7 +138,7 @@ PCI `pci_enable_resources`（`enable_hw`）失败语义（对照 `pci_ops.c`）�
 
 | 路径 | 内容 |
 |------|------|
-| `include/rendezvos/device/device.h` | 驱动门面 API + `dev_root` |
+| `include/rendezvos/device/device.h` | 驱动侧公开 API + `dev_root` |
 | `include/rendezvos/device/device_types.h` | `device_node` / ops / `dev_mmio` / `dev_irq` / `dev_res` |
 | `include/common/irq_attr.h` | `irq_trigger` / `irq_polarity` |
 | `include/rendezvos/mm/region_alloc.h` · `kernel/mm/region_alloc.c` | 区间 free-list（见 `02-01-区间与region分配器.md`） |
@@ -152,11 +156,16 @@ PCI `pci_enable_resources`（`enable_hw`）失败语义（对照 `pci_ops.c`）�
 core 无单独覆盖 `device_prepare` / `dev_res` 的测试用例。间接覆盖：
 
 - aarch64 启动链上 GIC / 定时器经 `device_prepare` 打开 MMIO 与 route；起来并能打时钟即说明 prepare→map 主路径通。
-- virtio 等消费者走同一门面；失败面（二次 prepare、`disable_hw` 失败仍清 `res`）目前靠代码审阅，无断言测例。
+- virtio 等消费者走同一套公开 API；失败面（二次 prepare、`disable_hw` 失败仍清 `res`）目前靠代码审阅，无断言测例。
 
 ---
 
 ## 9. 变更记录
+- 2026-12-14：发现段交叉引用 `09-02` §4.3（COMPAT + `strlen_s`）。
+- 2026-12-14：发现收干净——删 DTB `find_by_*` / `_dtb_node_find` 与 `pci_get_device`；match 键扩 `DT_COMPAT`/`NAME`/`TYPE`；走树仅 `device_find_matching`。
+- 2026-12-14：删除 `dtb_find_matching_node` / `dtb_device_id`；virtio-mmio 改 `device_find_matching`。
+- 2026-12-13：补 `device_find_matching` / `device_match` / `ops->match`；timer 改走统一发现入口。
+- 2026-12-14：用词——「门面」改「公开 API / 统一入口」。
 - 2026-12-13：去掉 `device_res_drop`；prepare 回滚与正式拆卸共用 `device_unprepare`（始终 unmap/free；`disable_hw` 错误仍返回）。
 - 2026-12-13：纠正 `pci_enable_resources` 失败语义（仅 `power_down`，不回滚 COMMAND）；`DTB_REG_MMIO_MAX` 旧名改为 `DEV_MMIO_MAX`；补薄 §8 测试。
 - 2026-12-13：交叉引用改为全文件名；阅读序接在 ACPI 与 DTB 之间。对照 `device_types.h` / `device.c`，prepare 与 unprepare（disable + unmap + free）仍与正文一致。

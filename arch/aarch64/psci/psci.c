@@ -1,4 +1,6 @@
 #include <arch/aarch64/psci/psci.h>
+#include <modules/dtb/dev_tree.h>
+#include <rendezvos/device/device.h>
 
 struct psci_func_64 psci_func;
 
@@ -43,8 +45,12 @@ void psci_init(void)
         char* cpu_on_char = "cpu_on";
         char* cpu_off_char = "cpu_off";
         char* cpu_suspend_char = "cpu_suspend";
-        struct dtb_device_node* node =
-                dtb_node_find_by_compatible(NULL, compatible);
+        const struct device_match matches[] = {
+                { .type = DEVICE_MATCH_DT_COMPAT, .str = compatible },
+                { .type = DEVICE_MATCH_END },
+        };
+        struct device_node* dev = device_find_matching(NULL, matches, NULL);
+        struct dtb_device_node* node = device_to_dtb_node(dev);
         if (!node)
                 goto psci_init_fail;
         struct property* prop = dtb_node_find_property(node, method, 7);

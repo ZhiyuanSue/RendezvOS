@@ -214,7 +214,7 @@ void kalloc_process_cross_cpu_frees(void);
 
 | 符号 | 说明 |
 |------|------|
-| `memcpy` / `memset` / `strlen` 等 | `common/string.h`；与 alloc 策略无关 |
+| `memcpy` / `memset` / `strlen` / `strlen_s` 等 | `common/string.h`；与 alloc 策略无关 |
 | `tmp_k_alloctor` | 仅 `kinit` 自举；不要作为正式堆长期使用 |
 
 ---

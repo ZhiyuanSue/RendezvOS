@@ -245,50 +245,57 @@ static void arch_enumerate_cpus(void)
         if (NR_CPUS == 1)
                 return;
 #endif
-        struct dtb_device_node *cpu_node = dtb_node_find_by_type(NULL, "cpu");
-        while (cpu_node) {
+        static const struct device_match cpu_match[] = {
+                {.type = DEVICE_MATCH_DT_TYPE, .str = "cpu"},
+                {.type = DEVICE_MATCH_END},
+        };
+        struct device_node *dev;
+
+        for (dev = device_find_matching(NULL, cpu_match, NULL); dev;
+             dev = device_find_matching(dev, cpu_match, NULL)) {
+                struct dtb_device_node *cpu_node = device_to_dtb_node(dev);
+
+                if (!cpu_node)
+                        continue;
                 struct property *method_prop =
                         dtb_node_find_property(cpu_node, "enable-method", 14);
                 if (!method_prop) {
                         pr_error("[ SMP ] cpu node missing enable-method\n");
-                        goto next_cpu_node;
+                        continue;
                 }
                 char *method_str = NULL;
                 property_read_string(method_prop, &method_str);
                 if (!method_str) {
                         pr_error("[ SMP ] cpu enable-method unreadable\n");
-                        goto next_cpu_node;
+                        continue;
                 }
                 if (strcmp_s(method_str, "psci", 5)) {
                         pr_error(
                                 "[ SMP ] we only support psci smp setup method now\n");
-                        goto next_cpu_node;
+                        continue;
                 }
                 u64 reg_val;
                 if (dtb_read_reg(cpu_node, 0, &reg_val, NULL) != 0) {
                         pr_error(
                                 "[ SMP ] cannot read reg property in cpu node\n");
-                        goto next_cpu_node;
+                        continue;
                 }
 
                 cpu_hwid_t hwid = (cpu_hwid_t)MPIDR_HWID(reg_val);
                 if (hwid == cpu_hw_id(BSP_ID)) {
                         per_cpu(cpu_device_node, BSP_ID) = cpu_node;
-                        goto next_cpu_node;
+                        continue;
                 }
                 if (NR_CPU >= RENDEZVOS_MAX_CPU_NUMBER)
-                        goto next_cpu_node;
+                        continue;
 #ifdef NR_CPUS
                 if (NR_CPU >= NR_CPUS)
-                        goto next_cpu_node;
+                        continue;
 #endif
                 set_cpu_hw_id((cpu_id_t)NR_CPU, hwid);
                 per_cpu(CPU_STATE, NR_CPU) = cpu_disable;
                 per_cpu(cpu_device_node, NR_CPU) = cpu_node;
                 NR_CPU++;
-        next_cpu_node:
-                cpu_node = dtb_node_find_by_type(dtb_tree_get_next(cpu_node),
-                                                 "cpu");
         }
 }
 /*
@@ -310,8 +317,13 @@ error_t arch_start_platform(struct setup_info *arch_setup_info)
                 return -E_RENDEZVOS;
         dev_root = &dtb_root->dev_node;
         // print_dtb_device_tree(device_to_dtb_node(dev_root));
-        struct dtb_device_node *cmdline_node =
-                dtb_node_find_by_name(device_to_dtb_node(dev_root), "chosen");
+        static const struct device_match chosen_match[] = {
+                {.type = DEVICE_MATCH_DT_NAME, .str = "chosen"},
+                {.type = DEVICE_MATCH_END},
+        };
+        struct device_node *chosen_dev =
+                device_find_matching(NULL, chosen_match, NULL);
+        struct dtb_device_node *cmdline_node = device_to_dtb_node(chosen_dev);
         if (!cmdline_node) {
                 print("no input cmdline\n");
         } else {
