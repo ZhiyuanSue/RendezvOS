@@ -38,7 +38,7 @@ full 正文缺口：（当前无；新增篇目或整篇重写需求在此表格
 | E14 | ~~硬件随机数 / `rand64`~~ | `10-基础设施/10-02-公共基础库与数据结构.md` §4.3–§4.4 | **已做（best-effort）**：`arch_get_random_long` + per-CPU / `random_cpu_init` / `rand64`·`rand32`；混洗唯一核 `splitmix64`。非 CSPRNG；强化池 / getrandom 归 compat |
 | E15 | ~~配对成功后 transfer 失败丢唤醒~~ | `04-IPC/04-02-阻塞与非阻塞收发.md` | **已做（空醒，maintainer 审定）**：`THREAD_FLAG_IPC_EMPTY_WAKE`；`NO_MEM`/`NO_MSG` 等由配对成功方对 peer flag+ready；已被配对的一侧返回 `-E_REND_AGAIN`。不空醒：send `AGAIN`/`RENDEZVOS`。残余见 `04-02` §10（fill 失败丢消息） |
 | E16 | ~~x86 sparse APIC id vs 稠密 `cpu_id` / `NR_CPU`~~ | `06-SMP与同步/06-00-SMP启动与处理器拓扑.md`、`03-任务与调度/03-03-CPU亲和性-创建时绑核.md` | **已做**：`cpu_hw_map`（`smp/cpu_topology.h`）；两架构均为稠密 logical `cpu_id`（BSP=0）；MADT/DT 填 map；IPI/SIPI/PSCI dest 经 `cpu_hw_id()`。失败唤醒保留 id、不重排 |
-| E17 | 设备公共头 / `dev_res` | `09-平台模块/09-01-设备公共头与dev_res.md` | **进行中**：`device_find_matching` / `prepare` / `request_irq` / 单一 `ops->fill`+`match` 已接；get-put / 热插拔未做。不做整机合成拓扑 |
+| E17 | 设备公共头 / `dev_res` | `09-平台模块/09-01-设备公共头与dev_res.md` | **进行中**：`device_find_matching` / `prepare` / `request_irq` / 单一 `ops->fill`+`match` 已接；`device_node.refcount` + `device_tree_lock` 已占位。真 get-put / 热插拔未做。不做整机合成拓扑 |
 
 新增条目：在此表追加一行，并在对应 full 篇 §10 加一句回链本表 ID。
 

@@ -206,8 +206,14 @@ error_t pci_scan_bar(struct pci_node *pci_dev, const pci_header_t *hdr)
 
                 if (probe_val & PCI_BASE_ADDRESS_SPACE_IO) {
                         pci_dev->bar[bar_number].flags |= PCI_RESOURCE_IO;
-                        size = probe_val & PCI_BASE_ADDRESS_IO_MASK;
+                        size = ~(probe_val & PCI_BASE_ADDRESS_IO_MASK) + 1;
+                        region_set(&pci_dev->bar[bar_number].reg,
+                                   origin_val,
+                                   size);
                 } else {
+                        u64 bar_addr;
+                        u64 bar_len;
+
                         pci_dev->bar[bar_number].flags |= PCI_RESOURCE_MEM;
                         if (probe_val & PCI_BASE_ADDRESS_MEM_TYPE_PREFETCH) {
                                 pci_dev->bar[bar_number].flags |=
@@ -215,54 +221,59 @@ error_t pci_scan_bar(struct pci_node *pci_dev, const pci_header_t *hdr)
                         }
                         if ((probe_val & PCI_BASE_ADDRESS_MEM_TYPE_MASK)
                             == PCI_BASE_ADDRESS_MEM_TYPE_64) {
+                                u32 origin_val_hi, probe_val_hi;
+
                                 pci_dev->bar[bar_number].flags |=
                                         PCI_RESOURCE_MEM_64;
+                                offset += 4;
+                                if (offset > last_bar_offset) {
+                                        pr_error(
+                                                "[ERROR] PCI find a 64 BAR but out of range\n");
+                                        return -1;
+                                }
+                                origin_val_hi = pci_config_read_IO_dword(
+                                        pci_dev->bus,
+                                        pci_dev->device,
+                                        pci_dev->func,
+                                        offset);
+                                pci_config_write_IO_dword(
+                                        pci_dev->bus,
+                                        pci_dev->device,
+                                        pci_dev->func,
+                                        offset,
+                                        PCI_BASE_ADDRESS_PROBE_MASK);
+                                probe_val_hi = pci_config_read_IO_dword(
+                                        pci_dev->bus,
+                                        pci_dev->device,
+                                        pci_dev->func,
+                                        offset);
+                                if (!pci_bar_resource_assigned(pci_dev,
+                                                               bar_number))
+                                        origin_val_hi = pci_assign_bar_resource(
+                                                pci_dev, bar_number);
+                                pci_config_write_IO_dword(pci_dev->bus,
+                                                          pci_dev->device,
+                                                          pci_dev->func,
+                                                          offset,
+                                                          origin_val_hi);
+                                u64 probe64 = ((u64)probe_val_hi << 32)
+                                          | (probe_val
+                                             & PCI_BASE_ADDRESS_MEM_MASK);
+                                bar_len = (~probe64) + 1;
+                                bar_addr = ((u64)origin_val_hi << 32)
+                                           | origin_val;
+                        } else {
+                                bar_len =
+                                        ~(probe_val & PCI_BASE_ADDRESS_MEM_MASK)
+                                        + 1;
+                                bar_addr = origin_val;
                         }
-                        size = probe_val & PCI_BASE_ADDRESS_MEM_MASK;
-                }
-                size = ~size + 1;
-                region_set(&pci_dev->bar[bar_number].reg, origin_val, size);
-
-                if (pci_dev->bar[bar_number].flags & PCI_RESOURCE_MEM_64) {
-                        offset += 4;
-                        if (offset > last_bar_offset) {
-                                pr_error(
-                                        "[ERROR] PCI find a 64 BAR but out of range\n");
-                                return -1;
-                        }
-                        u32 origin_val_hi, probe_val_hi;
-                        u32 size_hi;
-
-                        origin_val_hi =
-                                pci_config_read_IO_dword(pci_dev->bus,
-                                                         pci_dev->device,
-                                                         pci_dev->func,
-                                                         offset);
-
-                        pci_config_write_IO_dword(pci_dev->bus,
-                                                  pci_dev->device,
-                                                  pci_dev->func,
-                                                  offset,
-                                                  PCI_BASE_ADDRESS_PROBE_MASK);
-                        probe_val_hi = pci_config_read_IO_dword(pci_dev->bus,
-                                                                pci_dev->device,
-                                                                pci_dev->func,
-                                                                offset);
-                        if (!pci_bar_resource_assigned(pci_dev, bar_number))
-                                origin_val_hi = pci_assign_bar_resource(
-                                        pci_dev, bar_number);
-                        pci_config_write_IO_dword(pci_dev->bus,
-                                                  pci_dev->device,
-                                                  pci_dev->func,
-                                                  offset,
-                                                  origin_val_hi);
-                        size_hi = ~probe_val_hi + 1;
                         region_set(&pci_dev->bar[bar_number].reg,
-                                   (((u64)origin_val_hi) << 32) | origin_val,
-                                   ((u64)size_hi << 32) | size);
+                                   bar_addr,
+                                   bar_len);
                 }
-                /*TODO:ROM dev*/
         }
+		/*TODO:ROM dev,should not in upper for loop*/
         return 0;
 }
 static error_t pci_enable_command(struct pci_node *pci_device)
@@ -318,8 +329,7 @@ error_t pci_power_down(struct pci_node *pci_device)
 error_t pci_enable_resources(struct pci_node *pci_device)
 {
         error_t e = 0;
-        /*check the ref count*/
-        if (!pci_device || pci_device->ref_count > 1)
+        if (!pci_device)
                 return -1;
         if ((e = pci_power_up(pci_device)))
                 return e;

@@ -45,7 +45,6 @@ struct pci_node {
         u8 padding;
         /*device state*/
         u32 pci_device_flags;
-        i32 ref_count;
 };
 
 static inline struct pci_node *device_to_pci(struct device_node *dev)

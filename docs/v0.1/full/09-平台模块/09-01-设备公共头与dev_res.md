@@ -30,7 +30,7 @@ v0.1 · 2026-12-13（对齐现行代码；后续仍会小改）
 | **`arch_device_irq_route`** | 覆盖 `hwirq` 为平台号 + sense | 不见于公开头；仅 `device.c` 调用 |
 | **trap** | `irq_global_alloc` / handler / enable | 不做设备编排 |
 
-**发现（唯一走树入口）：** `device_find_matching` DFS 扫 `dev_root`；`from == NULL` 从根起，非 NULL 从该节点**之后**继续；只借指针（无 get-put）。每节点由 `ops->match` 判断。`struct device_match`：`DEVICE_MATCH_PCI`（vendor/device）、`DEVICE_MATCH_DT_COMPAT` / `DT_NAME` / `DT_TYPE`（共用字段 `str`），表以 `DEVICE_MATCH_END` 结尾。固件模块**不再**提供自带走树的 `find_by_*` / `pci_get_device`。DT `compatible` string list 的有界逐条匹配见 `09-02` §4.3（`strlen_s`）。
+**发现（唯一走树入口）：** `device_find_matching` DFS 扫 `dev_root`；`from == NULL` 从根起，非 NULL 从该节点**之后**继续；只借指针。`device_node.refcount` 与全局 `device_tree_lock` **预留**给以后动态生命周期（当前 find **不**持锁、不加减计数）。每节点由 `ops->match` 判断。`struct device_match`：`DEVICE_MATCH_PCI`（vendor/device）、`DEVICE_MATCH_DT_COMPAT` / `DT_NAME` / `DT_TYPE`（共用字段 `str`），表以 `DEVICE_MATCH_END` 结尾。固件模块**不再**提供自带走树的 `find_by_*` / `pci_get_device`。DT `compatible` string list 的有界逐条匹配见 `09-02` §4.3（`strlen_s`）。
 
 身份：`dev->ops == &pci_device_ops` / `&dtb_device_ops`，再 `container_of`。无 kind 标志。建树时写 `dev_node.ops = &…_device_ops`（无 `device_set_ops`）。
 
@@ -128,7 +128,7 @@ PCI `pci_enable_resources`（`enable_hw`）失败语义（对照 `pci_ops.c`）�
 
 ## 6. 边界与未做
 
-- 不做整机合成拓扑、bus registry、get-put、热插拔（仍属 E17 未完成项）。
+- 不做整机合成拓扑、bus registry、真 get-put / 热插拔（仍属 E17；`refcount` / `device_tree_lock` 仅占位）。
 - 不做 virtio 特有 `reg` 长度抬升；合法 DT/QEMU 应自洽（示例/QEMU virt 为 `0x200`）。
 - PCI 仍停在 Pin/Line；`_PRT` 若做，进 `arch_device_irq_route`，不进 `pci_ops`。
 
@@ -161,6 +161,7 @@ core 无单独覆盖 `device_prepare` / `dev_res` 的测试用例。间接覆盖
 ---
 
 ## 9. 变更记录
+- 2026-12-14：删 PCI `ref_count`；`device_node.refcount` + `device_tree_lock` 预留动态生命周期。
 - 2026-12-14：发现段交叉引用 `09-02` §4.3（COMPAT + `strlen_s`）。
 - 2026-12-14：发现收干净——删 DTB `find_by_*` / `_dtb_node_find` 与 `pci_get_device`；match 键扩 `DT_COMPAT`/`NAME`/`TYPE`；走树仅 `device_find_matching`。
 - 2026-12-14：删除 `dtb_find_matching_node` / `dtb_device_id`；virtio-mmio 改 `device_find_matching`。

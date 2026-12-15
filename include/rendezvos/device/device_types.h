@@ -60,6 +60,8 @@ struct device_node {
         struct tree_node node;
         const struct device_ops *ops;
         struct dev_res *res;
+        /* Reserved for dynamic node lifetime (get/put). Unused.*/
+        i32 refcount;
 };
 
 struct device_ops {

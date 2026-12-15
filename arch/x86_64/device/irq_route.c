@@ -26,8 +26,10 @@ error_t arch_device_irq_route(struct device_node *dev, u32 specifier_index)
 
         error_t err =
                 madt_irq_route((u8)irq->hwirq, true, &gsi, &trigger, &polarity);
-        if (err != REND_SUCCESS)
-                return err;
+        if (err != REND_SUCCESS) {
+                irq->hwirq = DEV_HWIRQ_INVALID;
+                return REND_SUCCESS;
+        }
 
         irq->hwirq = (hwirq_t)gsi;
         irq->trigger = trigger;

@@ -9,6 +9,7 @@
 #include <rendezvos/trap/trap.h>
 
 struct device_node *dev_root;
+cas_lock_t device_tree_lock; /* BSS 0 = unlocked; reserved for dynamic tree */
 
 /* Defined per-arch in device/irq_route.c; only called from this file. */
 error_t arch_device_irq_route(struct device_node *dev, u32 specifier_index);

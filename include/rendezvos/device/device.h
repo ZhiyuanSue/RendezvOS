@@ -3,19 +3,26 @@
 
 #include <rendezvos/device/device_types.h>
 #include <rendezvos/error.h>
+#include <rendezvos/sync/cas_lock.h>
 #include <rendezvos/trap/irq_space_common.h>
 
 struct trap_frame;
 
 extern struct device_node *dev_root;
+/**
+ * Reserved for dynamic tree mutation (insert/remove under this lock).
+ * Unused while the tree is boot-static; find paths do not take it yet.
+ */
+extern cas_lock_t device_tree_lock;
 
 /**
  * @brief Walk @c dev_root (DFS) for the first node matching @p matches.
  *
  * @p from NULL starts at @c dev_root; non-NULL continues **after** @p from
  * (so a loop can pass the previous hit). No reference counting — borrow only
- * while the firmware tree lives. Wrong-kind table entries are skipped via
- * @c ops->match.
+ * while the firmware tree lives (@c device_node::refcount / @c device_tree_lock
+ * are reserved for a later dynamic lifetime). Wrong-kind table entries are
+ * skipped via @c ops->match.
  */
 struct device_node *
 device_find_matching(struct device_node *from,
