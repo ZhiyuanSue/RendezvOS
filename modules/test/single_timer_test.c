@@ -111,7 +111,8 @@ int single_timer_test(void)
         timer_waiter_failed = 0;
         is_print_sche_info = false;
 
-        port = create_message_port(44, &get_cpu_current_thread()->owned_anon_ports);
+        port = create_message_port(44,
+                                   &get_cpu_current_thread()->owned_anon_ports);
         if (!port) {
                 pr_error("[single_timer_test] create_message_port failed\n");
                 return -E_REND_TEST;
@@ -127,7 +128,8 @@ int single_timer_test(void)
         schedule(tm);
 
         now = arch_timer_read();
-        err = rendezvos_timer_event_init(&ev, 0, port, TIMER_TEST_EXPIRE_TOKEN);
+        err = rendezvos_timer_event_init(
+                &ev, 0, port, NULL, TIMER_TEST_EXPIRE_TOKEN, NULL);
         if (err != REND_SUCCESS) {
                 pr_error("[single_timer_test] init expire failed e=%d\n", err);
                 ret = -E_REND_TEST;
@@ -149,7 +151,8 @@ int single_timer_test(void)
         }
 
         now = arch_timer_read();
-        err = rendezvos_timer_event_init(&ev, 0, port, TIMER_TEST_CANCEL_TOKEN);
+        err = rendezvos_timer_event_init(
+                &ev, 0, port, NULL, TIMER_TEST_CANCEL_TOKEN, NULL);
         if (err != REND_SUCCESS) {
                 pr_error("[single_timer_test] init cancel failed e=%d\n", err);
                 ret = -E_REND_TEST;

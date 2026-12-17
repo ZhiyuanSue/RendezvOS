@@ -102,24 +102,38 @@ static rendezvos_timer_event *timer_event_rb_tree_first(struct rb_root *root)
         return container_of(node, rendezvos_timer_event, node);
 }
 
-static error_t timer_event_deliver_kmsg(Message_Port_t *port, u32 opcode,
-                                        u64 delivery_token,
-                                        bool use_system_proxy)
+static error_t timer_event_deliver_kmsg(rendezvos_timer_event *event,
+                                        u32 opcode, bool use_system_proxy)
 {
         Msg_Data_t *msgdata;
         Message_t *msg;
+        u32 module;
 
-        msgdata = kmsg_create(port->service_id,
+        if (!event)
+                return -E_IN_PARAM;
+        if (event->wait_port_put) {
+                if (!event->wait_port)
+                        return -E_IN_PARAM;
+                module = event->wait_port->service_id;
+        } else if (event->wait_thread) {
+                module = 0;
+        } else {
+                return -E_IN_PARAM;
+        }
+        msgdata = kmsg_create(module,
                               opcode,
                               KMSG_FMT_SYSTEM_TIMER,
-                              (i64)delivery_token);
+                              (i64)event->delivery_token);
         if (!msgdata)
                 return -E_REND_NO_MEM;
         msg = create_message_with_msg(msgdata);
         ref_put(&msgdata->refcount, free_msgdata_ref_default);
         if (!msg)
                 return -E_REND_NO_MEM;
-        return ipc_system_try_deliver(port, msg, use_system_proxy);
+        if (event->wait_port_put)
+                return ipc_system_try_deliver(
+                        event->wait_port, msg, use_system_proxy);
+        return ipc_system_deliver_to(event->wait_thread, msg, use_system_proxy);
 }
 
 /*timer event ops*/
@@ -137,22 +151,39 @@ static error_t timer_event_deliver_kmsg(Message_Port_t *port, u32 opcode,
  */
 error_t rendezvos_timer_event_init(rendezvos_timer_event *event,
                                    u64 periodic_gap, Message_Port_t *wait_port,
-                                   u64 delivery_token)
+                                   Thread_Base *wait_thread, u64 delivery_token,
+                                   error_t (*wait_port_put)(ref_count_t *))
 {
         if (!event)
                 return -E_IN_PARAM;
-        if (!periodic_gap && !wait_port)
-                return -E_IN_PARAM;
-        if (periodic_gap && wait_port)
-                return -E_IN_PARAM;
-        if (!periodic_gap && !ref_get_not_zero(&wait_port->refcount))
-                return -E_REND_RC_UNEQUAL;
+        if (periodic_gap) {
+                if (wait_port || wait_thread || wait_port_put)
+                        return -E_IN_PARAM;
+        } else {
+                if ((wait_port && wait_thread) || (!wait_port && !wait_thread))
+                        return -E_IN_PARAM;
+                if (wait_port) {
+                        if (!ref_get_not_zero(&wait_port->refcount))
+                                return -E_REND_RC_UNEQUAL;
+                        if (!wait_port_put)
+                                wait_port_put = free_message_port_ref;
+                } else {
+                        /* ignore put func even it's not NULL. */
+                        wait_port_put = NULL;
+                        if (!ref_get_not_zero(&wait_thread->refcount))
+                                return -E_REND_RC_UNEQUAL;
+                }
+        }
 
         memset(event, 0, sizeof(*event));
         INIT_LIST_HEAD(&event->same_expired_list);
         event->periodic_gap = periodic_gap;
         event->delivery_token = delivery_token;
-        event->wait_port = wait_port;
+        event->wait_port_put = wait_port_put;
+        if (wait_port)
+                event->wait_port = wait_port;
+        else
+                event->wait_thread = wait_thread;
         return REND_SUCCESS;
 }
 
@@ -168,7 +199,8 @@ rendezvos_timer_event_add_inner(rendezvos_timer_event *event, tick_t expires_at)
 
         if (timer_event_is_linked(event, root))
                 return -E_IN_PARAM;
-        if (!event->periodic_gap && !event->wait_port)
+        if (!event->periodic_gap && !event->wait_port_put
+            && !event->wait_thread)
                 return -E_IN_PARAM;
         event->expired = expires_at;
         rendezvos_timer_event *head =
@@ -216,26 +248,29 @@ error_t rendezvos_timer_event_fini(rendezvos_timer_event *event)
         if (rendezvos_timer_event_exist_inner(event))
                 rendezvos_timer_event_del_inner(event);
         arch_irq_local_restore(flags);
-        if (event->wait_port) {
-                ref_put(&event->wait_port->refcount, free_message_port_ref);
+        if (event->wait_port_put) {
+                ref_put(&event->wait_port->refcount, event->wait_port_put);
                 event->wait_port = NULL;
+                event->wait_port_put = NULL;
+        } else if (event->wait_thread) {
+                ref_put(&event->wait_thread->refcount, free_thread_ref);
+                event->wait_thread = NULL;
         }
         return REND_SUCCESS;
 }
 
 error_t rendezvos_timer_event_cancel(rendezvos_timer_event *event)
 {
-        if (!event || event->periodic_gap || !event->wait_port)
+        if (!event || event->periodic_gap
+            || (!event->wait_port_put && !event->wait_thread))
                 return -E_IN_PARAM;
 
         u64 flags = arch_irq_local_save();
         if (rendezvos_timer_event_exist_inner(event))
                 rendezvos_timer_event_del_inner(event);
         arch_irq_local_restore(flags);
-        return timer_event_deliver_kmsg(event->wait_port,
-                                        KMSG_OP_SYSTEM_TIMER_CANCEL,
-                                        event->delivery_token,
-                                        false);
+        return timer_event_deliver_kmsg(
+                event, KMSG_OP_SYSTEM_TIMER_CANCEL, false);
 }
 error_t rendezvos_timer_event_add(rendezvos_timer_event *event,
                                   tick_t expires_at)
@@ -312,7 +347,7 @@ void rendezvos_time_init(void)
 
         percpu(boot_base_time) = arch_timer_read();
         error_t err = rendezvos_timer_event_init(
-                &percpu(heartbeat_event), heartbeat_gap, NULL, 0);
+                &percpu(heartbeat_event), heartbeat_gap, NULL, NULL, 0, NULL);
         if (err != REND_SUCCESS)
                 kernel_panic(
                         "[ ERROR ]rendezvos_time_init: heartbeat init failed");
@@ -361,9 +396,8 @@ void rendezvos_do_time_irq(struct trap_frame *tf)
                         }
                 } else {
                         error_t e = timer_event_deliver_kmsg(
-                                current_event->wait_port,
+                                current_event,
                                 KMSG_OP_SYSTEM_TIMER_EXPIRE,
-                                current_event->delivery_token,
                                 true);
                         if (e == -E_REND_AGAIN || e == -E_REND_NO_MEM) {
                                 /* Retryable: no waiter / slot busy, or OOM. */
