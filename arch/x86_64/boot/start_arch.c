@@ -25,6 +25,7 @@
 
 extern u32 max_phy_addr_width;
 extern char *cmdline_ptr;
+void store_cmdline(const char *src);
 struct cpuinfo cpu_info = {0};
 cpu_id_t BSP_ID = 0;
 extern struct pseudo_descriptor gdt_desc;
@@ -116,8 +117,8 @@ error_t prepare_arch(struct setup_info *arch_setup_info)
                 struct multiboot_info *mtb_info =
                         GET_MULTIBOOT_INFO(arch_setup_info);
                 if ((mtb_info->flags & MULTIBOOT_INFO_FLAG_CMD)) {
-                        cmdline_ptr =
-                                (char *)(KERNEL_PHY_TO_VIRT(mtb_info->cmdline));
+                        store_cmdline((const char *)KERNEL_PHY_TO_VIRT(
+                                mtb_info->cmdline));
                         print("cmdline:%s\n", cmdline_ptr);
                 } else {
                         print("no input cmdline\n");
@@ -130,9 +131,9 @@ error_t prepare_arch(struct setup_info *arch_setup_info)
                 {
                         switch (tag->type) {
                         case MULTIBOOT2_TAG_TYPE_CMDLINE: {
-                                cmdline_ptr =
+                                store_cmdline(
                                         ((struct multiboot2_tag_string *)tag)
-                                                ->string;
+                                                ->string);
                                 print("cmdline:%s\n", cmdline_ptr);
                         } break;
                         }

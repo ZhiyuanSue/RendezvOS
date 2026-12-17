@@ -1,3 +1,4 @@
+#include <common/string.h>
 #include <modules/log/log.h>
 #include <rendezvos/common.h>
 #include <rendezvos/mm/mm_kernel_utils.h>
@@ -11,7 +12,23 @@ extern int log_level;
 extern char _bss_start, _bss_end;
 extern char _end;
 
+#define CMDLINE_STORAGE_SIZE 4096
+char cmdline_storage[CMDLINE_STORAGE_SIZE];
 char *cmdline_ptr = NULL;
+
+void store_cmdline(const char *src)
+{
+        size_t n;
+
+        if (!src) {
+                cmdline_ptr = NULL;
+                return;
+        }
+        n = strlen_s(src, CMDLINE_STORAGE_SIZE - 1);
+        memcpy(cmdline_storage, src, n);
+        cmdline_storage[n] = '\0';
+        cmdline_ptr = cmdline_storage;
+}
 
 /**
  * @brief BSP-only kernel bootstrap entry (called from arch boot.S, not from C).

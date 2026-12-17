@@ -28,6 +28,7 @@
 
 extern u64 L2_table;
 extern char *cmdline_ptr;
+void store_cmdline(const char *src);
 extern int NR_CPU;
 cpu_id_t BSP_ID = 0;
 struct cpuinfo cpu_info = {0};
@@ -332,7 +333,8 @@ error_t arch_start_platform(struct setup_info *arch_setup_info)
                 while (curr_property) {
                         if (curr_property->name
                             && !strcmp(curr_property->name, "bootargs")) {
-                                cmdline_ptr = (char *)curr_property->data;
+                                store_cmdline(
+                                        (const char *)curr_property->data);
                                 break;
                         }
                         curr_property = curr_property->next;
