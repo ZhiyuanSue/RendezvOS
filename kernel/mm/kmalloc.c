@@ -5,6 +5,7 @@
 #include <rendezvos/smp/percpu.h>
 #include <rendezvos/mm/kmalloc.h>
 #include <rendezvos/error.h>
+#include <rendezvos/task/thread.h>
 
 /*
  * Kernel whole pages for kallocator. Buddy may return more than `page_num`
@@ -484,14 +485,10 @@ error_t chunk_free_obj(struct object_header* obj, struct mem_chunk* chunk)
         free? Let's check the radix tree realization. In the radix tree, for
         kernel space, we query the page metadata to determine the page count for
         a contiguous allocation. The page_chunk_root red-black tree records
-        (region addr, page count) for page_chunk_node entries, allowing us to find
-        the page count by vaddr lookup. Let's remember one thing: kmalloc is
-        only used for kernel!!!!!!
+        (region addr, page count) for page_chunk_node entries, allowing us to
+        find the page count by vaddr lookup. Let's remember one thing: kmalloc
+        is only used for kernel!!!!!!
         */
-        if (chunk->magic != CHUNK_MAGIC) {
-                pr_error("[ ERROR ]illegal chunk magic\n");
-                return -E_IN_PARAM;
-        }
         list_del(&obj->obj_list);
         list_add_head(&obj->obj_list, &chunk->empty_obj_list);
         /*we do not clean it*/
@@ -682,6 +679,21 @@ static error_t _k_free(void* p)
                 container_of(p, struct object_header, obj);
         struct mem_chunk* chunk = (struct mem_chunk*)ROUND_DOWN(
                 ((vaddr)p), PAGE_SIZE * PAGE_PER_CHUNK);
+        if (chunk->magic != CHUNK_MAGIC || header->allocator_id < 0
+            || header->allocator_id >= (i64)RENDEZVOS_MAX_CPU_NUMBER) {
+                Thread_Base* cur = get_cpu_current_thread();
+
+                pr_error(
+                        "[ERROR] kfree: bad obj magic=%lx id=%lld p=%lx cpu=%llu tid=%llu name=%s lr=%lx\n",
+                        (unsigned long)chunk->magic,
+                        (long long)header->allocator_id,
+                        (unsigned long)(vaddr)p,
+                        (unsigned long long)percpu(cpu_number),
+                        cur ? (unsigned long long)cur->tid : 0ull,
+                        (cur && cur->name) ? cur->name : "(null)",
+                        (unsigned long)(vaddr)__builtin_return_address(0));
+                return -E_IN_PARAM;
+        }
         if (header->allocator_id == k_allocator_p->allocator_id) {
                 int order = chunk->chunk_order;
                 struct mem_group* group = &k_allocator_p->groups[order];
@@ -961,8 +973,16 @@ static void kfree(struct allocator* allocator_p, void* p)
                 }
         }
         if (e != REND_SUCCESS) {
+                Thread_Base* cur = get_cpu_current_thread();
+
                 pr_error(
-                        "[ ERROR ]kfree have generated an error but no error handle\n");
+                        "[ ERROR ]kfree failed e=%d p=%lx cpu=%llu tid=%llu name=%s caller_lr=%lx\n",
+                        (int)e,
+                        (unsigned long)(vaddr)p,
+                        (unsigned long long)percpu(cpu_number),
+                        cur ? (unsigned long long)cur->tid : 0ull,
+                        (cur && cur->name) ? cur->name : "(null)",
+                        (unsigned long)(vaddr)__builtin_return_address(0));
         }
 }
 struct mem_allocator tmp_k_alloctor = {
