@@ -5,7 +5,6 @@
 #include <rendezvos/smp/percpu.h>
 #include <rendezvos/mm/kmalloc.h>
 #include <rendezvos/error.h>
-#include <rendezvos/task/thread.h>
 
 /*
  * Kernel whole pages for kallocator. Buddy may return more than `page_num`
@@ -431,7 +430,7 @@ error_t chunk_init(struct mem_chunk* chunk, int chunk_order, int allocator_id)
                 struct object_header* obj_ptr =
                         (struct object_header*)((vaddr)chunk + padding_start);
                 list_add_head(&obj_ptr->obj_list, &chunk->empty_obj_list);
-                obj_ptr->allocator_id = allocator_id;
+                obj_ptr->allocator_id = -1;
                 memset(&obj_ptr->msq_node, 0, sizeof(ms_queue_node_t));
                 padding_start += slot_size[chunk->chunk_order]
                                  + sizeof(struct object_header);
@@ -465,6 +464,7 @@ struct object_header* chunk_get_obj(struct mem_chunk* chunk)
         list_del(&get_obj->obj_list);
         list_add_head(&get_obj->obj_list, &chunk->full_obj_list);
         chunk->nr_used_objs++;
+        get_obj->allocator_id = chunk->allocator_id;
         memset(get_obj->obj, 0, slot_size[chunk->chunk_order]);
         return get_obj;
 }
@@ -494,7 +494,8 @@ error_t chunk_free_obj(struct object_header* obj, struct mem_chunk* chunk)
         /*we do not clean it*/
         chunk->nr_used_objs--;
         memset(&obj->msq_node, 0, sizeof(ms_queue_node_t));
-        return obj->allocator_id;
+        obj->allocator_id = -1;
+        return (error_t)chunk->allocator_id;
 }
 error_t group_free_obj(struct object_header* header, struct mem_chunk* chunk,
                        struct mem_group* group)
@@ -679,22 +680,20 @@ static error_t _k_free(void* p)
                 container_of(p, struct object_header, obj);
         struct mem_chunk* chunk = (struct mem_chunk*)ROUND_DOWN(
                 ((vaddr)p), PAGE_SIZE * PAGE_PER_CHUNK);
-        if (chunk->magic != CHUNK_MAGIC || header->allocator_id < 0
-            || header->allocator_id >= (i64)RENDEZVOS_MAX_CPU_NUMBER) {
-                Thread_Base* cur = get_cpu_current_thread();
-
-                pr_error(
-                        "[ERROR] kfree: bad obj magic=%lx id=%lld p=%lx cpu=%llu tid=%llu name=%s lr=%lx\n",
-                        (unsigned long)chunk->magic,
-                        (long long)header->allocator_id,
-                        (unsigned long)(vaddr)p,
-                        (unsigned long long)percpu(cpu_number),
-                        cur ? (unsigned long long)cur->tid : 0ull,
-                        (cur && cur->name) ? cur->name : "(null)",
-                        (unsigned long)(vaddr)__builtin_return_address(0));
+        i64 owner_id;
+        owner_id = header->allocator_id;
+        if (chunk->magic != CHUNK_MAGIC || owner_id < 0
+            || owner_id >= (i64)RENDEZVOS_MAX_CPU_NUMBER
+            || owner_id != (i64)chunk->allocator_id) {
+                pr_error("[ERROR] kfree: reject p=%lx id=%lld magic=%lx\n",
+                         (unsigned long)(vaddr)p,
+                         (long long)owner_id,
+                         (unsigned long)chunk->magic);
                 return -E_IN_PARAM;
         }
-        if (header->allocator_id == k_allocator_p->allocator_id) {
+        header->allocator_id = -1;
+
+        if ((i64)owner_id == k_allocator_p->allocator_id) {
                 int order = chunk->chunk_order;
                 struct mem_group* group = &k_allocator_p->groups[order];
                 if ((res = group_free_obj(header, chunk, group)) < 0)
@@ -732,8 +731,7 @@ static error_t _k_free(void* p)
                 /*put the free object to the target allocator lockfree buffer
                  * list*/
                 struct mem_allocator* k_allocator_p =
-                        (struct mem_allocator*)per_cpu(kallocator,
-                                                       header->allocator_id);
+                        (struct mem_allocator*)per_cpu(kallocator, owner_id);
                 ref_init(&header->msq_node.refcount);
                 msq_enqueue(k_allocator_p->buffer_msq,
                             &header->msq_node,
@@ -931,7 +929,10 @@ static void kfree(struct allocator* allocator_p, void* p)
                 int owner_cpu = kmem_radix_kernel_heap_owner_cpu(&root_vspace,
                                                                  (vaddr)p);
                 if (owner_cpu == INVALID_CPU_ID) {
-                        e = _k_free(p);
+                        pr_error(
+                                "[ERROR] kfree: page p=%lx not in heap radix\n",
+                                (unsigned long)(vaddr)p);
+                        e = -E_IN_PARAM;
                 } else if ((int)cur_cpu != owner_cpu) {
                         struct mem_allocator* owner_mem_allocator =
                                 (struct mem_allocator*)per_cpu(kallocator,
@@ -968,21 +969,11 @@ static void kfree(struct allocator* allocator_p, void* p)
                         return;
                 }
                 e = kfree_page_local(k_allocator_p, p);
-                if (e == -E_RENDEZVOS) {
-                        e = _k_free(p);
-                }
         }
         if (e != REND_SUCCESS) {
-                Thread_Base* cur = get_cpu_current_thread();
-
-                pr_error(
-                        "[ ERROR ]kfree failed e=%d p=%lx cpu=%llu tid=%llu name=%s caller_lr=%lx\n",
-                        (int)e,
-                        (unsigned long)(vaddr)p,
-                        (unsigned long long)percpu(cpu_number),
-                        cur ? (unsigned long long)cur->tid : 0ull,
-                        (cur && cur->name) ? cur->name : "(null)",
-                        (unsigned long)(vaddr)__builtin_return_address(0));
+                pr_error("[ERROR] kfree failed e=%d p=%lx\n",
+                         (int)e,
+                         (unsigned long)(vaddr)p);
         }
 }
 struct mem_allocator tmp_k_alloctor = {
