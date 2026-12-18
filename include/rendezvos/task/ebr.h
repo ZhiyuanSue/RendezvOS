@@ -14,6 +14,10 @@
  * Reclaim runs against **this CPU's** retire table only, and only once no
  * active reader can still hold a pointer from the retire epoch.
  * @c ebr_try_reclaim may also be invoked opportunistically.
+ *
+ * Same-CPU IRQs may enter, retire, or reclaim. Outermost enter/exit publish,
+ * slot occupy, and each reclaim candidate through @c free_func save/restore
+ * local IRQs. Reclaim recomputes the safe epoch immediately before free.
  */
 
 /**

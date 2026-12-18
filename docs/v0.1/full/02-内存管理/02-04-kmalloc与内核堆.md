@@ -35,7 +35,7 @@ drain 顺序：先清 `kfree_page_msq`，再清 `buffer_msq`。触发点有两�
 
 不做：用户态 malloc；跨进程共享堆；Linux SLUB 那套 sysfs。
 
-权衡很清楚：去掉全局堆锁，就必须 drain、必须把 owner 标对；整页和小对象用「是否 4 KiB 对齐」区分，误判会走错 free 路径。
+权衡很清楚：去掉全局堆锁，就必须 drain、必须把 owner 标对。整页与小对象的分流没有另做否决过的方案——设计点在于：**故意让小对象载荷不对齐 4 KiB**，`m_free` 只看指针对齐就能决定走「整页 MSQ / radix owner」还是「小对象 header 里的 `allocator_id`」，不必再查一张全局类型表。chunk 起始页仍页对齐，但对象 bulk 错开对齐，使「对齐 ⇒ 整页」在 free 热路径上成立。误判会对齐走错队列，因此分配路径必须守住这一不变量。
 
 ---
 
@@ -150,7 +150,7 @@ struct mem_allocator {
 
 1. 同样先 remote_frees。
 2. 指针 **页对齐**：查 radix 上的 owner CPU；异核则向归属核的 `kfree_page_msq` 投递；本核走 `kfree_page_local`。
-3. 指针 **非对齐**：读 `object_header.allocator_id`；本核 `group_free_obj`（空 chunk 过多时可归还系统）；异核走 `buffer_msq`。
+3. 指针 **非对齐**：读 `object_header.allocator_id`。`_k_free` 入口先核 chunk magic、`allocator_id >= 0`、id 落在 CPU 号范围内、且与 chunk 上的 owner 一致；任一失败则打 `kfree: reject` 并返回，不再用这个 id 去索引 per-CPU 分配器。检查通过后立刻把 header 标成 `allocator_id = -1`，再走本核 `group_free_obj` 或异核 `buffer_msq`。空闲对象一直保持 `-1`，再次 `chunk_get_obj` 时才写回 owner。连续第二次 free 同一块尚未重新分配的小对象，会在入口看到 `id=-1` 被拒绝。这抓得住「刚 free 完又 free」；对象若已经再次分配，过期指针再 free 仍可能漏检。
 
 ### 6.3 与 IPC / 调度
 
@@ -191,8 +191,8 @@ struct allocator {
 |------|------|
 | `init` | 初始化公开接口。 |
 | `m_alloc(a, Bytes)` | 合法：`1 ≤ Bytes ≤ MIDDLE_PAGE_SIZE`（2 MiB）；否则 NULL。`Bytes > 2048`（`slot_size[11]`）走整页，其余走 chunk/`_k_alloc`——路径步骤见 §6.1。成功载荷已清零；失败 NULL。 |
-| `m_free(a, p)` | 按指针是否页对齐分流（整页查 radix owner，小对象读 `object_header.allocator_id`）——步骤见 §6.2。`a`/`p` 为空则记录日志返回。 |
-| `allocator_id` | 与 CPU id 对齐；写入小对象 header / chunk。 |
+| `m_free(a, p)` | 按指针是否页对齐分流（整页查 radix owner，小对象读 `object_header.allocator_id`）——步骤见 §6.2。`a`/`p` 为空则记录日志返回。小对象入口检查失败时打 `kfree: reject`，不继续 free。 |
+| `allocator_id` | 与 CPU id 对齐；写入小对象 header / chunk。已 free、尚未再分配的小对象 header 为 `-1`。 |
 
 典型用法：`percpu(kallocator)->m_alloc(percpu(kallocator), n)`。
 
@@ -238,12 +238,16 @@ make ARCH=x86_64 config && make all && make run
 ## 10. 限制与后续
 
 - owner 标错或对齐误判会进错队列或泄漏。
+- `_k_free` 拒绝 `allocator_id < 0` 只覆盖连续 double-free；内存重新分配后，旧指针再 free 不一定还能靠 `-1` 抓住。
 - 引导期自举切到正式实例时：早期分配若落在 tmp，释放路径要能对应上。
 - radix DELETE / owner 过滤的头文件注释若与实现不符，以 `.c` 为准（见 `02-03-Radix树与用户映射.md`）。
 
 ---
 
 ## 11. 变更记录
+
+- 2026-12-18：§6.2 / §7.2 / §10 补 `_k_free` 入口检查与 `allocator_id = -1`：连续 double-free 打 `kfree: reject`，不再用坏 id 去索引 per-CPU 堆。
+- 2026-12-15：Maintainer 动机口述入库（设计动机维）。
 
 - 2026-12-13：`kinit()` / `allocator.init` 改为无参；本核堆 id 取 `percpu(cpu_number)`；安装到 `percpu(kallocator)`。
 - 2026-12-13：交叉引用改为新区号全名。§4 `page_chunk_node` 嵌 `struct region reg`（RB 键为 `reg.addr`，`len` 为页数）。§10 去掉「需要注意」。
