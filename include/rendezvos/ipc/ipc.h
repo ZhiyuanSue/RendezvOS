@@ -1,12 +1,39 @@
 #ifndef _RENDEZVOS_IPC_H_
 #define _RENDEZVOS_IPC_H_
 
+#include <common/refcount.h>
+#include <common/stdbool.h>
 #include <rendezvos/error.h>
 #include <rendezvos/ipc/message.h>
 #include <rendezvos/ipc/port.h>
 #include <rendezvos/mm/allocator.h>
 #include <common/string.h>
-#include <rendezvos/task/thread.h>
+
+struct Thread_Base;
+typedef struct Thread_Base Thread_Base;
+
+/**
+ * System-send destination: one of @c thread / @c port.
+ * Both set or both NULL is invalid.
+ * If target is port, @c port_put NULL means using anonymous
+ * @c free_message_port_ref. else if target is thread, ignores @c port_put and
+ * only @c thread is valid.
+ */
+struct ipc_dest {
+        Thread_Base* thread;
+        Message_Port_t* port;
+        error_t (*port_put)(ref_count_t*);
+};
+
+static inline bool ipc_dest_ok(const struct ipc_dest* dest)
+{
+        if ((!dest) || (dest->thread && dest->port))
+                return false;
+        return dest->thread || dest->port;
+}
+
+bool ipc_dest_get(const struct ipc_dest* dest);
+void ipc_dest_put(const struct ipc_dest* dest);
 
 /**
  * @brief Port wait-queue node: one blocked sender or receiver on a port.
@@ -176,7 +203,7 @@ Message_t* dequeue_recv_msg(void);
 /*
  * System IPC (async outbound when the sender may not be a normal thread)
  *
- * Two delivery models:
+ * Three delivery models:
  *
  * 1. ipc_system_try_deliver(port, msg, use_system_proxy) — deliver to a waiter
  *    blocked on @p port (non-blocking try).
@@ -184,6 +211,9 @@ Message_t* dequeue_recv_msg(void);
  * 2. ipc_system_deliver_to(receiver, msg, use_system_proxy) — deliver directly
  *    to a known @p receiver. No port rendezvous; receiver drains with
  *    @c dequeue_recv_msg in thread context.
+ *
+ * 3. ipc_system_send(dest, msg, use_system_proxy) — same two paths, selected
+ *    by @c ipc_dest (thread or port).
  *
  * Both stage one outbound message in the sender's @c send_pending_msg (same
  * path as @c ipc_transfer_message). Do not use @c enqueue_msg_for_send here.
@@ -245,5 +275,15 @@ error_t ipc_system_try_deliver(Message_Port_t* port, Message_t* msg,
  */
 error_t ipc_system_deliver_to(Thread_Base* receiver, Message_t* msg,
                               bool use_system_proxy);
+
+/**
+ * @brief Best-effort system send of @p msg to @p dest (non-blocking).
+ *
+ * Thread dest → @c ipc_system_deliver_to. Port dest →
+ * @c ipc_system_try_deliver. Ownership and errors match those two calls.
+ * Does not take a dest ref; caller keeps @p dest live for the call.
+ */
+error_t ipc_system_send(const struct ipc_dest* dest, Message_t* msg,
+                        bool use_system_proxy);
 
 #endif

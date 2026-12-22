@@ -1015,3 +1015,35 @@ error_t ipc_system_deliver_to(Thread_Base* receiver, Message_t* msg,
         }
         return err;
 }
+
+bool ipc_dest_get(const struct ipc_dest* dest)
+{
+        if (!ipc_dest_ok(dest))
+                return false;
+        if (dest->thread)
+                return ref_get_not_zero(&dest->thread->refcount);
+        return ref_get_not_zero(&dest->port->refcount);
+}
+
+void ipc_dest_put(const struct ipc_dest* dest)
+{
+        if (!ipc_dest_ok(dest))
+                return;
+        if (dest->thread) {
+                ref_put(&dest->thread->refcount, free_thread_ref);
+                return;
+        }
+        ref_put(&dest->port->refcount,
+                dest->port_put ? dest->port_put : free_message_port_ref);
+}
+
+error_t ipc_system_send(const struct ipc_dest* dest, Message_t* msg,
+                        bool use_system_proxy)
+{
+        if (!ipc_dest_ok(dest) || !msg)
+                return -E_IN_PARAM;
+        if (dest->thread)
+                return ipc_system_deliver_to(
+                        dest->thread, msg, use_system_proxy);
+        return ipc_system_try_deliver(dest->port, msg, use_system_proxy);
+}
