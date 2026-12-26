@@ -5,6 +5,7 @@
 #include <rendezvos/smp/percpu.h>
 #include <rendezvos/mm/kmalloc.h>
 #include <rendezvos/error.h>
+#include <rendezvos/trap/irq_reentry_gate.h>
 
 /*
  * Kernel whole pages for kallocator. Buddy may return more than `page_num`
@@ -863,23 +864,26 @@ void kalloc_process_cross_cpu_frees(void)
                 (struct mem_allocator*)percpu(kallocator);
         if (!k_allocator_p)
                 return;
+        irq_reentry_enter();
         mem_allocator_remote_frees(k_allocator_p);
+        irq_reentry_leave();
 }
 
 static void* kalloc(struct allocator* allocator_p, size_t Bytes)
 {
+        void* res_ptr = NULL;
+        irq_reentry_enter();
         if (!allocator_p) {
                 pr_error("[ERROR]invalid allocator_p parameter\n");
-                return NULL;
+                goto out;
         }
         if (Bytes <= 0 || Bytes > MIDDLE_PAGE_SIZE) {
                 pr_error("[ERROR]want to alloc bytes <= 0 or larger then 2M\n");
-                return NULL;
+                goto out;
         }
         struct mem_allocator* k_allocator_p =
                 (struct mem_allocator*)allocator_p;
         mem_allocator_remote_frees(k_allocator_p);
-        void* res_ptr = NULL;
         if (Bytes > slot_size[MAX_GROUP_SLOTS - 1]) {
                 /*here we allocate from the page allocator*/
                 int page_num = bytes_to_pages(Bytes);
@@ -892,14 +896,14 @@ static void* kalloc(struct allocator* allocator_p, size_t Bytes)
                         k_allocator_p, sizeof(struct page_chunk_node));
                 if (!pcn) {
                         pr_error("[ERROR]cannot allocate a page chunk node\n");
-                        return res_ptr;
+                        goto out;
                 }
                 res_ptr = core_get_free_pages(
                         (size_t)page_num, &root_vspace, PAGE_ENTRY_NONE);
                 if (!res_ptr) {
                         pr_error("[ERROR] core_get_free_pages fail\n");
                         (void)_k_free((void*)pcn);
-                        return res_ptr;
+                        goto out;
                 }
                 memset(res_ptr, 0, (size_t)page_num * PAGE_SIZE);
                 region_set(&pcn->reg, (u64)(vaddr)res_ptr, (u64)page_num);
@@ -909,13 +913,16 @@ static void* kalloc(struct allocator* allocator_p, size_t Bytes)
         } else {
                 res_ptr = _k_alloc(k_allocator_p, Bytes);
         }
+out:
+        irq_reentry_leave();
         return res_ptr;
 }
 static void kfree(struct allocator* allocator_p, void* p)
 {
+        irq_reentry_enter();
         if (!allocator_p || !p) {
                 pr_error("[ERROR] kfree error parameter\n");
-                return;
+                goto out;
         }
         struct mem_allocator* k_allocator_p =
                 (struct mem_allocator*)allocator_p;
@@ -942,7 +949,7 @@ static void kfree(struct allocator* allocator_p, void* p)
                                 pr_error(
                                         "[ERROR] kfree page: target kallocator/msq missing cpu %d\n",
                                         owner_cpu);
-                                return;
+                                goto out;
                         }
                         struct allocator* src_cpu_kallocator =
                                 percpu(kallocator);
@@ -952,7 +959,7 @@ static void kfree(struct allocator* allocator_p, void* p)
                         if (!free_info) {
                                 pr_error(
                                         "[ERROR] kfree page: cannot alloc cross-cpu msg\n");
-                                return;
+                                goto out;
                         }
                         struct kfree_page_free_info* info =
                                 (struct kfree_page_free_info*)free_info;
@@ -966,7 +973,7 @@ static void kfree(struct allocator* allocator_p, void* p)
                                     free_kpage_msg);
                         ref_put(&oh->msq_node.refcount, free_kpage_msg);
                         atomic64_inc(&owner_mem_allocator->kfree_page_pending);
-                        return;
+                        goto out;
                 }
                 e = kfree_page_local(k_allocator_p, p);
         }
@@ -975,6 +982,8 @@ static void kfree(struct allocator* allocator_p, void* p)
                          (int)e,
                          (unsigned long)(vaddr)p);
         }
+out:
+        irq_reentry_leave();
 }
 struct mem_allocator tmp_k_alloctor = {
         .init = kinit,

@@ -106,11 +106,6 @@ static void gic_extra_space_destroy_priv(struct irq_space *space)
         space->priv = NULL;
 }
 
-static void gic_extra_irq(struct trap_frame *tf)
-{
-        (void)tf;
-}
-
 error_t irq_space_gic_extra_register(void)
 {
         if (NR_CPU <= 0 || NR_CPU > RENDEZVOS_MAX_CPU_NUMBER)
@@ -157,10 +152,10 @@ error_t irq_space_gic_extra_register(void)
         gic_extra_space = space;
 
         /*
-         * Claim every CPU's replicas and install the same empty ISR.
-         * register_irq_handler insists on owner==caller; here line is never
-         * enabled as a device IRQ, so BSP may set soft state for all CPUs
-         * (same rule as pre-enable migrate soft updates).
+         * Claim every CPU's replicas so delivery can find an owner entry.
+         * These INTIDs stay unbound: irq_notify_isr acks nothing and returns.
+         * BSP may set soft state for all CPUs; the line is never enabled as a
+         * device IRQ.
          */
         for (cpu_id_t cpu = 0; cpu < (cpu_id_t)NR_CPU; cpu++) {
                 for (u32 off = 0; off < GIC_EXTRA_NR_INTID; off++) {
@@ -176,7 +171,6 @@ error_t irq_space_gic_extra_register(void)
                                                                      gid);
                         if (!entry)
                                 return -E_RENDEZVOS;
-                        entry->irq_handler = gic_extra_irq;
                         irq_atomic_attr_store(&entry->irq_attr,
                                               irq_attr_set_used(IRQ_NO_ATTR));
                 }

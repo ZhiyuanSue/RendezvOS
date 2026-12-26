@@ -3,6 +3,7 @@
 #include <rendezvos/sync/barrier.h>
 #include <rendezvos/task/thread.h>
 #include <rendezvos/trap/trap.h>
+#include <rendezvos/trap/irq_notify.h>
 #include <rendezvos/system/panic.h>
 
 extern Task_Manager *core_tm;
@@ -20,8 +21,6 @@ error_t irq_enable(local_irq_id_t local_irq_id, cpu_id_t cpu_id,
         error_t e = irq_global_find(local_irq_id, cpu_id, &entry);
         if (e != REND_SUCCESS)
                 return e;
-        if (!entry->irq_handler)
-                return -E_REND_NOFOUND;
         if (!entry->space || !entry->space->enable)
                 return -E_RENDEZVOS;
         return entry->space->enable(entry, trigger, polarity);
@@ -68,31 +67,12 @@ void register_irq_handler(local_irq_id_t local_irq_id, cpu_id_t cpu_id,
                 }
                 local_entry->irq_handler = handler;
                 local_entry->irq_attr = irq_attr_set_used(irq_attr);
+                irq_deferred_detach(&local_entry->deferred);
         } else {
-                struct arch_global_irq *global_entry;
-                error_t e;
-
-                if (cpu_id == CPU_ID_INVALID
-                    || percpu(cpu_number) != cpu_id) {
-                        pr_error(
-                                "[trap] register_irq_handler: local_irq_id %zu cpu %u not owner (caller cpu %u)\n",
-                                local_irq_id,
-                                (u32)cpu_id,
-                                (u32)percpu(cpu_number));
-                        return;
-                }
-                e = irq_global_find(local_irq_id, cpu_id, &global_entry);
-                if (e != REND_SUCCESS) {
-                        pr_error(
-                                "[trap] register_irq_handler: local_irq_id %zu cpu %u find failed (%d)\n",
-                                local_irq_id,
-                                (u32)cpu_id,
-                                (int)e);
-                        return;
-                }
-                global_entry->irq_handler = handler;
-                irq_atomic_attr_store(&global_entry->irq_attr,
-                                      irq_attr_set_used(irq_attr));
+                pr_error(
+                        "[trap] register_irq_handler: local_irq_id %zu is global; claimed global IRQs use irq_notify_isr\n",
+                        local_irq_id);
+                return;
         }
 }
 
@@ -111,16 +91,16 @@ void trap_handler(struct trap_frame *tf)
                         handler = local_entry->irq_handler;
                         attr = local_entry->irq_attr;
                 }
-        } else {
-                if (irq_global_find(local_irq_id, CPU_ID_INVALID, &global_entry)
-                    == REND_SUCCESS) {
-                        handler = global_entry->irq_handler;
-                        attr = irq_atomic_attr_load(&global_entry->irq_attr);
+                if (handler) {
+                        handler(tf);
+                } else {
+                        arch_unknown_trap_handler(tf);
+                        kernel_panic("Unhandled trap: unknown IRQ");
                 }
-        }
-
-        if (handler) {
-                handler(tf);
+        } else if (irq_global_find(local_irq_id, CPU_ID_INVALID, &global_entry)
+                   == REND_SUCCESS) {
+                irq_notify_isr(tf);
+                attr = irq_atomic_attr_load(&global_entry->irq_attr);
         } else {
                 arch_unknown_trap_handler(tf);
                 kernel_panic("Unhandled trap: unknown IRQ");

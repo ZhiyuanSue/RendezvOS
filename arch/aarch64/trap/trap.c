@@ -419,7 +419,7 @@ void arch_register_fixed_trap(enum trap_class trap_class,
         fixed_trap_handlers[trap_class] = handler;
 
         /* Reverse mapping: install on every CPU's local slot for that EC. */
-        for (u64 ec = 0; ec < 0x40; ec++) {
+        for (u64 ec = 0; ec < AARCH64_IRQ_OFFSET; ec++) {
                 if (aarch64_ec_to_trap_class(ec) != trap_class)
                         continue;
                 for (cpu_id_t cpu_id = 0;

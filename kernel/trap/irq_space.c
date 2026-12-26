@@ -7,8 +7,17 @@
 #include <rendezvos/mm/allocator.h>
 #include <rendezvos/smp/percpu.h>
 #include <rendezvos/sync/spin_lock.h>
+#include <rendezvos/ipc/ipc.h>
 #include <rendezvos/trap/irq_space.h>
+#include <rendezvos/trap/irq_notify.h>
 #include <rendezvos/common.h>
+#ifdef _AARCH64_
+#include <arch/aarch64/sys_ctrl.h>
+#elif defined(_X86_64_)
+#include <arch/x86_64/sys_ctrl.h>
+#else
+#error "irq_space.c requires arch_irq_local_save/restore"
+#endif
 
 /*local part have no life cycle problem, for it's forever exist*/
 DEFINE_PER_CPU(struct local_irq, local_irq_vector[NR_ARCH_LOCAL_IRQ]);
@@ -266,6 +275,16 @@ error_t irq_global_alloc(global_irq_id_t global_irq_id, cpu_id_t cpu_id,
                 goto out_unbind;
         }
 
+        struct irq_deferred hooks = {
+                .deliver = irq_notify_deliver_deferred,
+                .ctx = &global_entry->notify,
+        };
+
+        e = irq_register_deferred(local_irq_id, cpu_id, &hooks);
+        if (e != REND_SUCCESS) {
+                (void)space->bind_local(space, cpu_id, local_irq_id, NULL);
+                goto out_unbind;
+        }
         *local_irq_id_out = local_irq_id;
         goto out_ops_end;
 out_unbind:
@@ -319,6 +338,14 @@ error_t irq_global_free(global_irq_id_t global_irq_id)
 
         cpu_id_t owner = global_entry->cpu_id;
         local_irq_id_t local_irq_id = global_entry->local_irq_id;
+        u64 flags = arch_irq_local_save();
+
+        irq_deferred_detach(&global_entry->deferred);
+        ipc_dest_put(&global_entry->notify.dest);
+        global_entry->notify = (struct irq_notify_bind){0};
+        arch_irq_local_restore(flags);
+
+        global_entry->ack = (struct irq_ack){0};
         (void)space->bind_local(space, owner, local_irq_id, NULL);
         global_entry->local_irq_id = IRQ_LOCAL_ID_INVALID;
         global_entry->cpu_id = CPU_ID_INVALID;

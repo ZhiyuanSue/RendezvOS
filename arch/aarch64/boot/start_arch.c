@@ -21,6 +21,8 @@
 #include <rendezvos/mm/vmm.h>
 #include <rendezvos/mm/allocator.h>
 #include <rendezvos/trap/trap.h>
+#include <rendezvos/trap/irq_deferred.h>
+#include <rendezvos/trap/irq_notify.h>
 #include <rendezvos/system/syscall.h>
 #include <rendezvos/time.h>
 #include <arch/aarch64/sys_ctrl.h>
@@ -360,9 +362,11 @@ error_t arch_start_platform(struct setup_info *arch_setup_info)
 error_t arch_start_core(void)
 {
         isb();
+        irq_deferred_cpu_init();
         init_interrupt();
         gic.init_cpu_interface();
         smp_ipi_init();
+        irq_notify_bind_ipi_init();
         rendezvos_time_init();
         init_syscall();
         return REND_SUCCESS;

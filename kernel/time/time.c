@@ -1,10 +1,14 @@
 #include <rendezvos/time.h>
 #include <rendezvos/smp/percpu.h>
 #include <rendezvos/ipc/ipc.h>
+#include <rendezvos/task/thread.h>
 #include <rendezvos/ipc/kmsg.h>
 #include <rendezvos/ipc/kmsg_system.h>
 #include <rendezvos/ipc/message.h>
 #include <rendezvos/system/panic.h>
+#include <rendezvos/trap/irq_reentry_gate.h>
+#include <rendezvos/trap/irq_deferred.h>
+#include <rendezvos/trap/irq_space.h>
 #include <common/dsa/rb_tree.h>
 #include <common/dsa/list.h>
 #include <common/string.h>
@@ -18,6 +22,8 @@ DEFINE_PER_CPU(u64, tick_cnt);
 DEFINE_PER_CPU(u64, boot_base_time);
 DEFINE_PER_CPU(struct rendezvos_timer_event, heartbeat_event);
 DEFINE_PER_CPU(struct rb_root, event_tree_root);
+DEFINE_PER_CPU(struct list_entry, timer_notify_defer);
+
 i64 jeffies_get(void)
 {
         if (!clock_hz)
@@ -109,17 +115,9 @@ static error_t timer_event_deliver_kmsg(rendezvos_timer_event *event,
         Message_t *msg;
         u32 module;
 
-        if (!event)
+        if (!event || !ipc_dest_ok(&event->dest))
                 return -E_IN_PARAM;
-        if (event->wait_port_put) {
-                if (!event->wait_port)
-                        return -E_IN_PARAM;
-                module = event->wait_port->service_id;
-        } else if (event->wait_thread) {
-                module = 0;
-        } else {
-                return -E_IN_PARAM;
-        }
+        module = event->dest.port ? event->dest.port->service_id : 0;
         msgdata = kmsg_create(module,
                               opcode,
                               KMSG_FMT_SYSTEM_TIMER,
@@ -130,10 +128,7 @@ static error_t timer_event_deliver_kmsg(rendezvos_timer_event *event,
         ref_put(&msgdata->refcount, free_msgdata_ref_default);
         if (!msg)
                 return -E_REND_NO_MEM;
-        if (event->wait_port_put)
-                return ipc_system_try_deliver(
-                        event->wait_port, msg, use_system_proxy);
-        return ipc_system_deliver_to(event->wait_thread, msg, use_system_proxy);
+        return ipc_system_send(&event->dest, msg, use_system_proxy);
 }
 
 /*timer event ops*/
@@ -165,13 +160,8 @@ error_t rendezvos_timer_event_init(rendezvos_timer_event *event,
                 if (wait_port) {
                         if (!ref_get_not_zero(&wait_port->refcount))
                                 return -E_REND_RC_UNEQUAL;
-                        if (!wait_port_put)
-                                wait_port_put = free_message_port_ref;
-                } else {
-                        /* ignore put func even it's not NULL. */
-                        wait_port_put = NULL;
-                        if (!ref_get_not_zero(&wait_thread->refcount))
-                                return -E_REND_RC_UNEQUAL;
+                } else if (!ref_get_not_zero(&wait_thread->refcount)) {
+                        return -E_REND_RC_UNEQUAL;
                 }
         }
 
@@ -179,15 +169,14 @@ error_t rendezvos_timer_event_init(rendezvos_timer_event *event,
         INIT_LIST_HEAD(&event->same_expired_list);
         event->periodic_gap = periodic_gap;
         event->delivery_token = delivery_token;
-        event->wait_port_put = wait_port_put;
-        if (wait_port)
-                event->wait_port = wait_port;
-        else
-                event->wait_thread = wait_thread;
+        event->dest.thread = wait_thread;
+        event->dest.port = wait_port;
+        event->dest.port_put = wait_port ? wait_port_put : NULL;
         return REND_SUCCESS;
 }
 
-bool rendezvos_timer_event_exist_inner(const rendezvos_timer_event *event)
+static bool
+rendezvos_timer_event_exist_inner(const rendezvos_timer_event *event)
 {
         return timer_event_is_linked(event, &percpu(event_tree_root));
 }
@@ -199,8 +188,7 @@ rendezvos_timer_event_add_inner(rendezvos_timer_event *event, tick_t expires_at)
 
         if (timer_event_is_linked(event, root))
                 return -E_IN_PARAM;
-        if (!event->periodic_gap && !event->wait_port_put
-            && !event->wait_thread)
+        if (!event->periodic_gap && !ipc_dest_ok(&event->dest))
                 return -E_IN_PARAM;
         event->expired = expires_at;
         rendezvos_timer_event *head =
@@ -248,21 +236,16 @@ error_t rendezvos_timer_event_fini(rendezvos_timer_event *event)
         if (rendezvos_timer_event_exist_inner(event))
                 rendezvos_timer_event_del_inner(event);
         arch_irq_local_restore(flags);
-        if (event->wait_port_put) {
-                ref_put(&event->wait_port->refcount, event->wait_port_put);
-                event->wait_port = NULL;
-                event->wait_port_put = NULL;
-        } else if (event->wait_thread) {
-                ref_put(&event->wait_thread->refcount, free_thread_ref);
-                event->wait_thread = NULL;
-        }
+        ipc_dest_put(&event->dest);
+        event->dest.thread = NULL;
+        event->dest.port = NULL;
+        event->dest.port_put = NULL;
         return REND_SUCCESS;
 }
 
 error_t rendezvos_timer_event_cancel(rendezvos_timer_event *event)
 {
-        if (!event || event->periodic_gap
-            || (!event->wait_port_put && !event->wait_thread))
+        if (!event || event->periodic_gap || !ipc_dest_ok(&event->dest))
                 return -E_IN_PARAM;
 
         u64 flags = arch_irq_local_save();
@@ -333,16 +316,56 @@ static inline u64 timer_calibration(void)
         }
         return lpj / LPJ_CALIBRATION_CNT;
 }
+
+static bool timer_deliver_deferred(void *ctx)
+{
+        struct list_entry *tail = percpu(timer_notify_defer).prev;
+
+        (void)ctx;
+        if (list_empty(&percpu(timer_notify_defer)))
+                return false;
+
+        for (;;) {
+                rendezvos_timer_event *event =
+                        list_entry(percpu(timer_notify_defer).next,
+                                   rendezvos_timer_event,
+                                   same_expired_list);
+                list_del_init(&event->same_expired_list);
+                error_t e = timer_event_deliver_kmsg(
+                        event, KMSG_OP_SYSTEM_TIMER_EXPIRE, true);
+                if (e == -E_REND_AGAIN || e == -E_REND_NO_MEM) {
+                        list_add_tail(&event->same_expired_list,
+                                      &percpu(timer_notify_defer));
+                } else {
+                        rendezvos_timer_event_fini(event);
+                }
+                if (&event->same_expired_list == tail)
+                        break;
+        }
+        return !list_empty(&percpu(timer_notify_defer));
+}
+
 void rendezvos_time_init(void)
 {
         percpu(event_tree_root).rb_root = NULL;
         percpu(tick_cnt) = 0;
+        INIT_LIST_HEAD(&percpu(timer_notify_defer));
         bool is_bsp = (percpu(cpu_number) == BSP_ID);
         u32 timer_irq = arch_get_timer_irq_num(is_bsp);
         register_irq_handler(timer_irq,
                              percpu(cpu_number),
                              rendezvos_do_time_irq,
                              IRQ_NEED_EOI);
+        struct irq_deferred deferred = {
+                .deliver = timer_deliver_deferred,
+                .ctx = NULL,
+                .link = {0},
+        };
+
+        if (irq_register_deferred(timer_irq, percpu(cpu_number), &deferred)
+            != REND_SUCCESS)
+                kernel_panic(
+                        "[ ERROR ]rendezvos_time_init: timer deferred register failed");
         heartbeat_gap = arch_init_timer(is_bsp);
 
         percpu(boot_base_time) = arch_timer_read();
@@ -394,6 +417,16 @@ void rendezvos_do_time_irq(struct trap_frame *tf)
                             && clock_hz) {
                                 percpu(tick_cnt) = (now - base) / jeffy_ticks;
                         }
+                } else if (irq_reentry_busy()) {
+                        (void)rendezvos_timer_event_del_inner(current_event);
+                        list_add_tail(&current_event->same_expired_list,
+                                      &percpu(timer_notify_defer));
+                        bool is_bsp = (percpu(cpu_number) == BSP_ID);
+                        struct local_irq *local = irq_local_find(
+                                arch_get_timer_irq_num(is_bsp), CPU_ID_INVALID);
+
+                        if (local)
+                                irq_deferred_pend(&local->deferred);
                 } else {
                         error_t e = timer_event_deliver_kmsg(
                                 current_event,

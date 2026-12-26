@@ -4,6 +4,7 @@
 #include <common/align.h>
 #include <common/string.h>
 #include <rendezvos/sync/cas_lock.h>
+#include <rendezvos/trap/irq_reentry_gate.h>
 #include <modules/log/log.h>
 
 #define RADIX_ENTRY_PAGES    1
@@ -78,6 +79,7 @@ static inline u64 entry_set_count(u64 count, u64 entry_bits)
 
 static void radix_entry_lock(Radix_entry_t* entry)
 {
+        irq_reentry_enter();
         while (1) {
                 u64 loaded = atomic64_load((volatile u64*)&entry->value);
                 if (loaded & VMM_RADIX_ENTRY_LOCK_MASK) {
@@ -96,8 +98,10 @@ static void radix_entry_unlock(Radix_entry_t* entry)
                 u64 loaded = atomic64_load((volatile u64*)&entry->value);
                 u64 desired = loaded & ~VMM_RADIX_ENTRY_LOCK_MASK;
                 if (atomic64_cas((volatile u64*)&entry->value, loaded, desired)
-                    == loaded)
+                    == loaded) {
+                        irq_reentry_leave();
                         return;
+                }
         }
 }
 enum RADIX_ENTRY_UPDATE_FLAGS {

@@ -21,11 +21,12 @@
  *
  * Two paths (do not conflate):
  *
- * Delivery — @c trap_handler: local id → irq_space lookup → ISR → EOI.
- * Does not program controllers; @c register_irq_handler installs the ISR.
+ * Delivery — @c trap_handler: local id → local ISR, or claimed global →
+ * @c irq_notify_isr → EOI. Does not program controllers.
+ * @c register_irq_handler installs a local ISR only.
  *
  * Line control — @c irq_enable / @c irq_disable (local coordinates):
- *   alloc + register first, then enable (space->enable programs + unmask).
+ *   alloc first, then enable (space->enable programs + unmask).
  *   disable only masks; free is separate (mask before free).
  *   Migrate: disable on old owner (mask +
  *   wait local pending) → free → alloc (record new owner) → enable from the
@@ -34,15 +35,15 @@
  * This header includes irq_space only — never arch controller headers.
  *
  * @c register_irq_handler needs a concrete @c cpu_id (@c CPU_ID_INVALID
- * forbidden). Global path / enable / disable use @c irq_global_find(local,
- * cpu); register also checks the caller is the owner.
+ * forbidden) and a local id. Global path / enable / disable use
+ * @c irq_global_find(local, cpu).
  *
  * Ownership window (we do not using per-entry refcount to manage the life of
  * entry): from line @c irq_enable until @c irq_global_free finishes, only the
- * owner CPU operates that entry (disable/free/register/delivery). Before
+ * owner CPU operates that entry (disable/free/delivery). Before
  * enable, other CPUs may update soft state (migrate: old owner alloc then
- * enable for the new affinity). @c irq_global_free keeps @c irq_handler so
- * migrate need not re-register.
+ * enable for the new affinity). Claimed global IRQs always deliver through
+ * @c irq_notify_isr.
  */
 
 /* === Migrate Problem !!! ===
@@ -139,21 +140,16 @@ void arch_register_fixed_trap(enum trap_class trap_class,
                               fixed_trap_handler_t handler, u64 irq_attr);
 
 /**
- * @brief Install or clear an ISR for @p local_irq_id on @p cpu_id.
+ * @brief Install or clear a local ISR for @p local_irq_id on @p cpu_id.
  *
- * - **Local** (@p local_irq_id &lt; @c NR_ARCH_LOCAL_IRQ): writes that CPU's
- *   @c local_irq_vector slot. Caller may target another CPU (fixed-trap
- *   bring-up).
- * - **Global**: requires a prior @c irq_global_alloc for
- *   (@p local_irq_id, @p cpu_id); caller must be the owning CPU.
+ * Local ids write that CPU's @c local_irq_vector slot. Caller may target
+ * another CPU (fixed-trap bring-up). Global ids are rejected: claimed global
+ * delivery is always @c irq_notify_isr.
  *
- * @param local_irq_id Per-CPU id (or virtual id mapped to a global entry).
+ * @param local_irq_id Local per-CPU id.
  * @param cpu_id       Concrete CPU; @c CPU_ID_INVALID is forbidden.
  * @param handler      ISR, or @c NULL to clear (e.g. before unload).
  * @param irq_attr     Soft bits such as @c IRQ_NEED_EOI; USED is set.
- *
- * @note Migrate without changing the ISR need not register again — free
- *       keeps @c irq_handler.
  */
 void register_irq_handler(local_irq_id_t local_irq_id, cpu_id_t cpu_id,
                           void (*handler)(struct trap_frame *tf), u64 irq_attr);
@@ -161,7 +157,7 @@ void register_irq_handler(local_irq_id_t local_irq_id, cpu_id_t cpu_id,
 /**
  * @brief Route a claimed irq and unmask it via @c entry->space->enable.
  *
- * Expects @c irq_global_alloc and a non-NULL @c irq_handler. @p local_irq_id
+ * Expects @c irq_global_alloc. @p local_irq_id
  * and @p cpu_id are the affinity pair from alloc (caller need not be that
  * CPU — migrate enables from the old owner).
  *
@@ -226,7 +222,8 @@ void init_interrupt(void);
 /**
  * @brief Common trap/IRQ entry after arch decoded @c tf->trap_info.
  *
- * Looks up the ISR in irq_space, runs it, optionally @c arch_local_eoi then
+ * Local ids run the registered ISR. Claimed global ids run @c irq_notify_isr.
+ * Then optionally @c arch_local_eoi then
  * optional @c space->eoi, then may @c schedule if from user context.
  *
  * @param tf Trap frame (must have @c trap_info filled).

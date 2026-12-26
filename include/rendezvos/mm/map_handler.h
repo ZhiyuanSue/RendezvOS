@@ -18,6 +18,7 @@ struct map_handler {
         vaddr map_vaddr[4];
         ppn_t ppn_cache[4];
         ppn_t mapped_ppn[4];
+        u8 slot_hold[4];
         struct pmm* pmm;
         spin_lock_t vspace_lock_node;
 };
@@ -117,12 +118,18 @@ ppn_t have_mapped(VSpace* vs, vpn_t vpn, ENTRY_FLAGS_t* entry_flags_out,
  *                concurrent @c map / @c unmap / @c have_mapped on this handler.
  * @param ppn     Physical page number to map into the slot.
  *
+ * Successful map holds this CPU's IRQ reentry gate until the matching
+ * @c map_handler_unmap_slot, so the window stays exclusive while the caller
+ * uses the returned VA.
+ *
  * @return Kernel virtual address for the mapped page, or 0 on error.
  */
 vaddr map_handler_map_slot(struct map_handler* handler, int slot_id, ppn_t ppn);
 
 /**
  * @brief Invalidate the mapping window slot after use.
+ *
+ * Drops the IRQ reentry gate hold taken by a successful @c map_handler_map_slot.
  *
  * @param handler Per-CPU map handler.
  * @param slot_id Window slot index in [0, 4).

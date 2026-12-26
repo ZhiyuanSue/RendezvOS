@@ -25,6 +25,7 @@
 #include <rendezvos/sync/cas_lock.h>
 #include <rendezvos/smp/percpu.h>
 #include <rendezvos/error.h>
+#include <rendezvos/trap/irq_reentry_gate.h>
 
 struct memory_regions {
         // region_count record continuous memory regions number
@@ -356,6 +357,7 @@ static inline void pmm_lock(struct pmm* pmm)
 {
         if (!pmm || !pmm->zone)
                 return;
+        irq_reentry_enter();
         lock_mcs(&pmm->spin_ptr, &percpu(pmm_spin_lock[pmm->zone->zone_id]));
 }
 
@@ -364,6 +366,7 @@ static inline void pmm_unlock(struct pmm* pmm)
         if (!pmm || !pmm->zone)
                 return;
         unlock_mcs(&pmm->spin_ptr, &percpu(pmm_spin_lock[pmm->zone->zone_id]));
+        irq_reentry_leave();
 }
 
 /**
@@ -446,6 +449,7 @@ static inline void pmm_zone_lock(MemZone* zone)
 {
         if (!zone || !zone->pmm)
                 return;
+        irq_reentry_enter();
         lock_mcs(&zone->pmm->spin_ptr, &percpu(pmm_spin_lock[zone->zone_id]));
 }
 
@@ -454,6 +458,7 @@ static inline void pmm_zone_unlock(MemZone* zone)
         if (!zone || !zone->pmm)
                 return;
         unlock_mcs(&zone->pmm->spin_ptr, &percpu(pmm_spin_lock[zone->zone_id]));
+        irq_reentry_leave();
 }
 
 /**

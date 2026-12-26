@@ -22,6 +22,8 @@
 #include <rendezvos/mm/vmm.h>
 #include <rendezvos/mm/allocator.h>
 #include <rendezvos/trap/trap.h>
+#include <rendezvos/trap/irq_deferred.h>
+#include <rendezvos/trap/irq_notify.h>
 
 extern u32 max_phy_addr_width;
 extern char *cmdline_ptr;
@@ -229,11 +231,13 @@ error_t arch_start_core(void)
         /*table_indicator = 1  will cause #GP*/
         prepare_per_cpu_tss();
 
+        irq_deferred_cpu_init();
         init_interrupt();
         init_irq();
         smp_ipi_init();
         arch_smp_flush_tlb_init();
         init_syscall();
+        irq_notify_bind_ipi_init();
         arch_irq_local_enable();
         rendezvos_time_init();
         enable_cache();

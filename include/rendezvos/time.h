@@ -21,6 +21,7 @@
 #include <common/dsa/list.h>
 #include "rendezvos/trap/trap.h"
 
+#include <rendezvos/ipc/ipc.h>
 #include <rendezvos/ipc/port.h>
 
 struct Thread_Base;
@@ -60,17 +61,11 @@ typedef struct rendezvos_timer_event {
         /* Non-zero: periodic re-arm in IRQ (e.g. heartbeat). Zero: one-shot. */
         u64 periodic_gap;
         /*
-         * One-shot target (anonymous union) + discriminant:
-         *   wait_port_put != NULL → port arm (try_deliver); put is the unpin
-         *     destructor (init NULL → free_message_port_ref).
-         *   wait_port_put == NULL && wait_thread → thread arm (deliver_to).
-         * Periodic / after fini: put NULL and union unused.
+         * One-shot dest: exactly one of @c dest.thread / @c dest.port.
+         * Port path: @c dest.port_put NULL → @c free_message_port_ref.
+         * Periodic / after fini: both pointers NULL.
          */
-        error_t (*wait_port_put)(ref_count_t *);
-        union {
-                Message_Port_t *wait_port;
-                struct Thread_Base *wait_thread;
-        };
+        struct ipc_dest dest;
         /* One-shot kmsg payload; waiter validates to ignore stale delivery. */
         u64 delivery_token;
 } rendezvos_timer_event;
@@ -87,9 +82,8 @@ typedef struct rendezvos_timer_event {
  * @p wait_thread. Holds one port or thread ref until @c fini.
  * @p delivery_token is sent in TIMER_EXPIRE / TIMER_CANCEL.
  *
- * Port path: @p wait_port_put is also the discriminant (@c NULL at init →
- * @c free_message_port_ref, then stored non-NULL). Thread path ignores
- * @p wait_port_put (stores NULL). Periodic: targets and put must be NULL.
+ * Port path: @p wait_port_put NULL → @c free_message_port_ref at put time.
+ * Thread path ignores @p wait_port_put. Periodic: targets and put must be NULL.
  *
  * Periodic (@p periodic_gap != 0): both targets NULL; @p delivery_token
  * ignored. Do not call fini on periodic events (use del only).
@@ -108,7 +102,7 @@ error_t rendezvos_timer_event_init(rendezvos_timer_event *event,
                                    error_t (*wait_port_put)(ref_count_t *));
 /**
  * @brief One-shot teardown: disarm if queued; release init's port/thread ref
- *        and clear @c wait_port_put / union target.
+ *        and clear the notify target.
  *
  * Do not call on periodic events (e.g. per-CPU heartbeat); use del alone.
  *
@@ -141,7 +135,7 @@ error_t rendezvos_timer_event_change(rendezvos_timer_event *event,
                                      tick_t expires_at);
 /**
  * @brief Unlink from the per-CPU timer queue only; does not release port/thread
- *        ref or clear @c wait_port_put / union target.
+ *        ref or clear the notify target.
  */
 error_t rendezvos_timer_event_del(rendezvos_timer_event *event);
 /** @brief True if @p event is linked in the current CPU's timer queue. */
@@ -180,8 +174,7 @@ void rendezvos_time_init(void);
  * @brief Timer IRQ handler: due events, then reprogram hardware.
  *
  * Periodic events (including heartbeat) @c change to now+gap.
- * One-shot: deliver @c KMSG_OP_SYSTEM_TIMER_EXPIRE (port:
- * @c ipc_system_try_deliver; thread: @c ipc_system_deliver_to; proxy=true).
+ * One-shot: build TIMER_EXPIRE kmsg and @c ipc_system_send (proxy=true).
  * @c -E_REND_AGAIN / @c -E_REND_NO_MEM → @c change(now+jeffy_ticks);
  * otherwise → @c fini (permanent failure drops the EXPIRE — a waiter may
  * never receive it). Must run in IRQ context.

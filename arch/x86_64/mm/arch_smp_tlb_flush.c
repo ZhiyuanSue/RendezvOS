@@ -26,8 +26,7 @@ struct smp_tlb_flush_msg {
 
 DEFINE_PER_CPU(struct smp_tlb_flush_msg, smp_tlb_flush_message);
 
-static ipi_id_t smp_tlb_ipi_id;
-static bool smp_tlb_ipi_ready;
+static ipi_id_t smp_tlb_ipi_id = IPI_ID_INVALID;
 
 static void smp_tlb_flush_ipi_fn(void)
 {
@@ -82,7 +81,7 @@ static void smp_tlb_flush_remote(vaddr addr, bool single_page,
         else
                 arch_tlb_invalidate_all();
 
-        if (!cpu_mask || !smp_tlb_ipi_ready)
+        if (!cpu_mask || smp_tlb_ipi_id == IPI_ID_INVALID)
                 return;
         if (arch_irq_type != xAPIC_IRQ && arch_irq_type != x2APIC_IRQ)
                 return;
@@ -110,12 +109,11 @@ void arch_smp_flush_tlb_init(void)
         msg->flush_all = false;
         msg->flush_va = 0;
 
-        if (!smp_tlb_ipi_ready) {
-                if (smp_ipi_register(&smp_tlb_ipi_id, smp_tlb_flush_ipi_fn)
-                    != REND_SUCCESS)
-                        return;
-                smp_tlb_ipi_ready = true;
-        }
+        if (smp_tlb_ipi_id != IPI_ID_INVALID)
+                return;
+        if (smp_ipi_register(&smp_tlb_ipi_id, smp_tlb_flush_ipi_fn)
+            != REND_SUCCESS)
+                return;
 }
 
 void arch_smp_flush_page_tlb(vaddr addr, const vs_tlb_cpu_bitmap_t *cpu_mask)

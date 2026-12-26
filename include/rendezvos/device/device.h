@@ -42,12 +42,13 @@ error_t device_unprepare(struct device_node *dev);
 struct dev_mmio *device_get_mmio(struct device_node *dev, u32 index);
 
 /**
- * @brief Claim + ISR + unmask on **this** CPU (affinity = current).
+ * Claim + unmask on this CPU. Delivery is @c irq_notify_isr. Target may stay unbound;
+ * bind later with @c irq_notify_global_bind. @p ack runs in the ISR before notify.
  * Requires prior @c device_prepare. No interrupt → @c -E_REND_NOFOUND.
  */
 error_t device_request_irq(struct device_node *dev,
-                           void (*handler)(struct trap_frame *tf), u64 irq_attr,
-                           local_irq_id_t *local_out);
+                                  void (*ack)(void *ctx), void *ack_ctx,
+                                  u64 irq_attr, local_irq_id_t *local_out);
 
 /**
  * @brief Mask + free the claim. Must run on the owning CPU.

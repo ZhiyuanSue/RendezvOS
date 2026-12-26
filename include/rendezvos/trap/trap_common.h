@@ -154,12 +154,12 @@ TRAP_CLASS_U8_BOUNDARY_CHECK;
  *
  * 2. Direct IRQ handlers:
  *    - register_irq_handler(local_irq_id, cpu_id, handler, irq_attr)
- *    - Local: one entry per (local_irq_id, cpu_id)
- *    - Global: one entry per (local_irq_id, cpu_id) from irq_global_alloc
+ *    - Local only: one entry per (local_irq_id, cpu_id)
+ *    - Claimed global IRQs always deliver through irq_notify_isr
  *
  * PRIORITY AND MUTUAL EXCLUSION:
  *
- * For each (local_irq_id, cpu_id) local / global entry:
+ * For each (local_irq_id, cpu_id) local entry:
  *   - Only one handler at a time; last registration wins
  *   - Mixing fixed_trap and direct register for the same entry is not
  *     recommended

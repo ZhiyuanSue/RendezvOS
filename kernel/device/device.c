@@ -6,6 +6,7 @@
 #include <rendezvos/mm/mm_kernel_utils.h>
 #include <rendezvos/mm/pmm.h>
 #include <rendezvos/smp/percpu.h>
+#include <rendezvos/trap/irq_notify.h>
 #include <rendezvos/trap/trap.h>
 
 struct device_node *dev_root;
@@ -204,16 +205,17 @@ error_t device_unprepare(struct device_node *dev)
 }
 
 error_t device_request_irq(struct device_node *dev,
-                           void (*handler)(struct trap_frame *tf), u64 irq_attr,
-                           local_irq_id_t *local_out)
+                                  void (*ack)(void *ctx), void *ack_ctx,
+                                  u64 irq_attr, local_irq_id_t *local_out)
 {
         struct dev_irq *irq;
+        struct arch_global_irq *entry = NULL;
         cpu_id_t cpu_id = percpu(cpu_number);
         global_irq_id_t gid;
         local_irq_id_t local;
         error_t err;
 
-        if (!dev || !handler || !dev->res)
+        if (!dev || !dev->res)
                 return -E_IN_PARAM;
 
         irq = &dev->res->irq;
@@ -226,7 +228,14 @@ error_t device_request_irq(struct device_node *dev,
         if (err != REND_SUCCESS)
                 return err;
 
-        register_irq_handler(local, cpu_id, handler, irq_attr);
+        err = irq_global_find(local, cpu_id, &entry);
+        if (err != REND_SUCCESS) {
+                (void)irq_global_free(gid);
+                return err;
+        }
+        entry->ack.fn = ack;
+        entry->ack.ctx = ack_ctx;
+        irq_atomic_attr_store(&entry->irq_attr, irq_attr_set_used(irq_attr));
 
         err = irq_enable(local, cpu_id, irq->trigger, irq->polarity);
         if (err != REND_SUCCESS) {

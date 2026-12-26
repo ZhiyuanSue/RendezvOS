@@ -22,15 +22,15 @@
  *
  * Global entry (see @c GLOBAL_IRQ_COMMON): USED admits alloc. No per-entry
  * refcount. @c nr_used tracks claimed slots (inc on alloc, dec when USED
- * cleared on free). 
- * 
+ * cleared on free).
+ *
  * Ownership window:
  *   After line @c enable until @c free completes — only the owner CPU
- *   (@c cpu_id) may operate the entry (disable/free/register/delivery).
+ *   (@c cpu_id) may operate the entry (disable/free/delivery).
  *   Before enable (claim exists but line masked) — other CPUs may update
  *   soft state (e.g. migrate: old owner alloc+enable for the new affinity);
- *   no IRQ delivery yet so that is safe. @c irq_global_free keeps
- *   @c irq_handler for migrate without re-register.
+ *   no IRQ delivery yet so that is safe. Claimed global delivery is
+ *   @c irq_notify_isr; migrate does not re-register an ISR.
  */
 #include <common/bit.h>
 #include <common/stdbool.h>
@@ -40,6 +40,7 @@
 #include <rendezvos/error.h>
 #include <rendezvos/smp/cpu_id.h>
 #include <rendezvos/trap/irq_space_common.h>
+#include <rendezvos/trap/irq_deferred.h>
 #include <rendezvos/trap/trap_common.h>
 
 #ifdef _AARCH64_
@@ -59,6 +60,7 @@
 struct local_irq {
         void (*irq_handler)(struct trap_frame *tf);
         u64 irq_attr; /* plain store; per-CPU, no CAS */
+        struct irq_deferred deferred;
 };
 
 extern struct local_irq local_irq_vector[NR_ARCH_LOCAL_IRQ];
@@ -114,8 +116,7 @@ static inline bool irq_space_covers(const struct irq_space *space,
 /** Read @c life (port @c port_ops_life_get). */
 static inline i64 irq_space_life_load(const struct irq_space *space)
 {
-        return (i64)atomic64_load(
-                (volatile const u64 *)&space->life.counter);
+        return (i64)atomic64_load((volatile const u64 *)&space->life.counter);
 }
 
 /** CAS @c life expect→target (port @c port_ops_set_life_with_expect). */
@@ -229,8 +230,12 @@ static inline void irq_global_entry_common_init(struct arch_global_irq *entry,
         atomic64_init(&entry->irq_attr, 0);
         entry->local_irq_id = IRQ_LOCAL_ID_INVALID;
         entry->cpu_id = CPU_ID_INVALID;
-        entry->irq_handler = NULL;
         entry->space = space;
+        entry->ack = (struct irq_ack){0};
+        INIT_LIST_HEAD(&entry->deferred.link);
+        entry->deferred.deliver = NULL;
+        entry->deferred.ctx = NULL;
+        entry->notify = (struct irq_notify_bind){0};
 }
 
 error_t irq_global_find(local_irq_id_t local_irq_id, cpu_id_t cpu_id,

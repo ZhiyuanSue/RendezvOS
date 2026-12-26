@@ -4,6 +4,7 @@
 #include <rendezvos/error.h>
 #include <rendezvos/mm/map_handler.h>
 #include <rendezvos/mm/vmm.h>
+#include <rendezvos/trap/irq_reentry_gate.h>
 extern u64 L0_table[512];
 extern u64 *MAP_L1_table, *MAP_L2_table, *MAP_L3_table;
 error_t sys_init_map(struct pmm *pmm)
@@ -85,6 +86,7 @@ error_t init_map(struct pmm *pmm)
                 handler->ppn_cache[i] =
                         pmm->pmm_alloc(pmm, 1, &alloced_page_number);
                 handler->mapped_ppn[i] = -E_REND_NOFOUND;
+                handler->slot_hold[i] = 0;
                 if (invalid_ppn(handler->ppn_cache[i])
                     || alloced_page_number != 1) {
                         pr_error("[ERROR] init map no ppn can alloc\n");
@@ -123,32 +125,47 @@ static void util_map(paddr p, struct map_handler *handler, int slot_id)
 
 vaddr map_handler_map_slot(struct map_handler *handler, int slot_id, ppn_t ppn)
 {
-        if (!handler)
+        irq_reentry_enter();
+        if (!handler || slot_id < 0 || slot_id >= 4
+            || (PADDR(ppn) & (PAGE_SIZE - 1)) != 0) {
+                irq_reentry_leave();
                 return 0;
-        if (slot_id < 0 || slot_id >= 4)
-                return 0;
-        if ((PADDR(ppn) & (PAGE_SIZE - 1)) != 0)
-                return 0;
+        }
         vaddr v = handler->map_vaddr[slot_id];
-        if (!v)
+        if (!v) {
+                irq_reentry_leave();
                 return 0;
+        }
         util_map(PADDR(ppn), handler, slot_id);
+        if (handler->slot_hold[slot_id]) {
+                /* Remap of a slot the caller already holds. */
+                irq_reentry_leave();
+                return v;
+        }
+        handler->slot_hold[slot_id] = 1;
+        /* Keep the gate until unmap_slot: the caller still uses this window. */
         return v;
 }
 
 void map_handler_unmap_slot(struct map_handler *handler, int slot_id)
 {
-        if (!handler)
+        irq_reentry_enter();
+        if (!handler || slot_id < 0 || slot_id >= 4) {
+                irq_reentry_leave();
                 return;
-        if (slot_id < 0 || slot_id >= 4)
-                return;
+        }
         vaddr v = handler->map_vaddr[slot_id];
-        if (!v)
-                return;
-        arch_set_L3_entry(
-                0, v, (union L3_entry *)&MAP_L3_table, PAGE_ENTRY_NONE);
-        arch_tlb_invalidate_kernel_page(v);
-        handler->mapped_ppn[slot_id] = -E_REND_NOFOUND;
+        bool held = handler->slot_hold[slot_id] != 0;
+        if (v) {
+                arch_set_L3_entry(
+                        0, v, (union L3_entry *)&MAP_L3_table, PAGE_ENTRY_NONE);
+                arch_tlb_invalidate_kernel_page(v);
+                handler->mapped_ppn[slot_id] = -E_REND_NOFOUND;
+        }
+        handler->slot_hold[slot_id] = 0;
+        irq_reentry_leave();
+        if (held)
+                irq_reentry_leave();
 }
 
 error_t map_handler_zero_page(struct map_handler *handler, ppn_t ppn)
@@ -303,7 +320,9 @@ error_t map(VSpace *vs, ppn_t ppn, vpn_t vpn, int level, ENTRY_FLAGS_t eflags,
         /*for a new alloced page, we must memset to all 0, use this flag to
          * decide whether memset*/
 
+        irq_reentry_enter();
         if (!vs || !handler || !handler->pmm) {
+                irq_reentry_leave();
                 return -E_IN_PARAM;
         }
         /*=== === === L0 table === === ===*/
@@ -656,13 +675,16 @@ map_fail:
                                 pmm_ptr, 1, &alloced_page_number);
                 }
         }
+        irq_reentry_leave();
         return res;
 }
 
 ppn_t unmap(VSpace *vs, vpn_t vpn, u64 new_entry_addr,
             struct map_handler *handler)
 {
+        irq_reentry_enter();
         if (!vs || !handler) {
+                irq_reentry_leave();
                 return -E_IN_PARAM;
         }
         lock_mcs(&vs->vspace_lock, &handler->vspace_lock_node);
@@ -770,6 +792,7 @@ unmap_succ:
                         vs->asid, v, &vs->tlb_cpu_mask);
 unmap_fail:
         unlock_mcs(&vs->vspace_lock, &handler->vspace_lock_node);
+        irq_reentry_leave();
         return ppn;
 }
 ppn_t have_mapped(VSpace *vs, vpn_t vpn, ENTRY_FLAGS_t *entry_flags_out,
@@ -783,6 +806,7 @@ ppn_t have_mapped(VSpace *vs, vpn_t vpn, ENTRY_FLAGS_t *entry_flags_out,
         union L1_entry L1_E;
         union L2_entry L2_E;
         union L3_entry L3_E;
+        irq_reentry_enter();
         if (entry_flags_out)
                 *entry_flags_out = 0;
         if (entry_level_out)
@@ -867,6 +891,7 @@ have_mapped_succ:
 have_mapped_unlock:
         unlock_mcs(&vs->vspace_lock, &handler->vspace_lock_node);
 have_mapped_fail:
+        irq_reentry_leave();
         return ppn;
 }
 paddr new_vs_root(paddr old_vs_root_paddr, struct map_handler *handler)
@@ -874,6 +899,7 @@ paddr new_vs_root(paddr old_vs_root_paddr, struct map_handler *handler)
         /*no need to lock here*/
         paddr vs_root = 0;
         size_t alloced_page_number;
+        irq_reentry_enter();
         if (!handler || !handler->pmm || invalid_ppn(handler->ppn_cache[0])) {
                 pr_error("[ ERROR ] L0 try alloc vspace root ppn fail\n");
                 goto new_vs_root_fail;
@@ -911,13 +937,17 @@ paddr new_vs_root(paddr old_vs_root_paddr, struct map_handler *handler)
                         pmm_ptr->pmm_alloc(pmm_ptr, 1, &alloced_page_number);
         }
 new_vs_root_fail:
+        irq_reentry_leave();
         return vs_root;
 }
 
 error_t vspace_free_user_pt(VSpace *vs, struct map_handler *handler)
 {
-        if (!handler || !handler->pmm || !vs->vspace_root_addr)
+        irq_reentry_enter();
+        if (!handler || !handler->pmm || !vs->vspace_root_addr) {
+                irq_reentry_leave();
                 return -E_IN_PARAM;
+        }
 
         const u32 pt_entries_per_table = (u32)(PAGE_SIZE / PTE_SIZE);
 
@@ -1043,7 +1073,9 @@ error_t vspace_free_user_pt(VSpace *vs, struct map_handler *handler)
 
         arch_tlb_invalidate_vspace_page_all_core(
                 vs->asid, 0, &vs->tlb_cpu_mask);
-        return root_nonempty ? -E_RENDEZVOS : REND_SUCCESS;
+		error_t res = root_nonempty ? -E_RENDEZVOS : REND_SUCCESS;
+        irq_reentry_leave();
+        return res;
 }
 
 error_t vspace_free_root_page(VSpace *vs, struct map_handler *handler)
