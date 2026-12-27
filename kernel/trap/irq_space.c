@@ -7,7 +7,6 @@
 #include <rendezvos/mm/allocator.h>
 #include <rendezvos/smp/percpu.h>
 #include <rendezvos/sync/spin_lock.h>
-#include <rendezvos/ipc/ipc.h>
 #include <rendezvos/trap/irq_space.h>
 #include <rendezvos/trap/irq_notify.h>
 #include <rendezvos/common.h>
@@ -341,15 +340,11 @@ error_t irq_global_free(global_irq_id_t global_irq_id)
         u64 flags = arch_irq_local_save();
 
         irq_deferred_detach(&global_entry->deferred);
-        ipc_dest_put(&global_entry->notify.dest);
-        global_entry->notify = (struct irq_notify_bind){0};
         arch_irq_local_restore(flags);
 
-        global_entry->ack = (struct irq_ack){0};
         (void)space->bind_local(space, owner, local_irq_id, NULL);
         global_entry->local_irq_id = IRQ_LOCAL_ID_INVALID;
         global_entry->cpu_id = CPU_ID_INVALID;
-        /* Keep irq_handler across unclaim (migrate: free → alloc → enable). */
         if (!irq_atomic_attr_try_set_unused(&global_entry->irq_attr)) {
                 /* Owner-only: should not fail; leave unbound and report. */
                 e = -E_RENDEZVOS;

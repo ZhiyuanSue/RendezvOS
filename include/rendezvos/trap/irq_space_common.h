@@ -75,6 +75,10 @@ struct irq_deferred {
  *   (migrate). No per-entry refcount. Claimed global delivery is always
  *   @c irq_notify_isr; there is no per-entry ISR pointer.
  * Local IRQs use @c struct local_irq and do not carry this bind payload.
+ *
+ * @c ack and @c notify are delivery state, not occupancy. Space creation
+ * zeros them. @c irq_global_free unclaims USED and does not clear them.
+ * Unload unbinds dest and clears ack separately.
  */
 #define GLOBAL_IRQ_COMMON                                              \
         atomic64_t irq_attr; /* CAS USED at alloc; NEED_EOI, … */    \

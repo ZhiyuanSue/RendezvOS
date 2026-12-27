@@ -224,6 +224,13 @@ static inline bool irq_atomic_attr_try_set_unused(atomic64_t *attr)
                == old_attr;
 }
 
+static inline void irq_global_ack_set(struct arch_global_irq *entry,
+                                      void (*fn)(void *ctx), void *ctx)
+{
+        entry->ack.fn = fn;
+        entry->ack.ctx = ctx;
+}
+
 static inline void irq_global_entry_common_init(struct arch_global_irq *entry,
                                                 struct irq_space *space)
 {
@@ -242,7 +249,12 @@ error_t irq_global_find(local_irq_id_t local_irq_id, cpu_id_t cpu_id,
                         struct arch_global_irq **entry_out);
 error_t irq_global_alloc(global_irq_id_t global_irq_id, cpu_id_t cpu_id,
                          local_irq_id_t *local_irq_id_out);
-/** Owner-CPU unclaim: unbind, clear USED, nr_used-- (not entry memory free). */
+/**
+ * Owner-CPU unclaim: detach deferred pending, unbind the local map, clear
+ * USED, nr_used--. Occupancy only: does not clear @c ack or @c notify.
+ * Those are delivery state. Unload must unbind dest and clear ack before
+ * free; otherwise the dest ref leaks and the next claimant inherits them.
+ */
 error_t irq_global_free(global_irq_id_t global_irq_id);
 
 #endif /* _RENDEZVOS_IRQ_SPACE_H_ */

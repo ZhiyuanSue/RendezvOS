@@ -44,7 +44,8 @@ void irq_notify_bind_ipi_init(void);
  * @p cpu_id is the IRQ owner (affinity). Dest is written only on that CPU:
  * same-core bind irqsave; another CPU waits on the owner IPI. Bind stores dest
  * only; it does not send and does not replay unbound IRQs. Bind takes one dest
- * ref; unbind, rebind, and IRQ free drop it.
+ * ref; unbind and rebind drop it. Empty dest unbinds. @c irq_global_free does
+ * not drop dest.
  */
 error_t irq_notify_global_bind(cpu_id_t cpu_id, local_irq_id_t local_irq_id,
                                const struct irq_notify_bind *bind);

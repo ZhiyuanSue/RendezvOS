@@ -65,6 +65,9 @@ bool irq_notify_deliver_deferred(void *ctx)
 				/*if send success, deferred is not needed, so return false. */
                 return false;
         }
+        if (e == -E_IN_PARAM || e == -E_REND_RC_UNEQUAL
+            || e == -E_REND_IPC_BUSY)
+                ref_put(&msg->ms_queue_node.refcount, free_message_ref);
 out_put_dest:
         ipc_dest_put(&notify->dest);
         return true;

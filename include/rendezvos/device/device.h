@@ -51,7 +51,9 @@ error_t device_request_irq(struct device_node *dev,
                                   u64 irq_attr, local_irq_id_t *local_out);
 
 /**
- * @brief Mask + free the claim. Must run on the owning CPU.
+ * @brief Mask, unbind dest, clear ack, then free the claim.
+ * Must run on the owning CPU. @c ack / @c notify are delivery state;
+ * @c irq_global_free only unclaims occupancy, so this path clears them first.
  */
 error_t device_release_irq(struct device_node *dev, local_irq_id_t local);
 

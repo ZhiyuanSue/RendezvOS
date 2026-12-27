@@ -175,7 +175,7 @@ void rendezvos_time_init(void);
  *
  * Periodic events (including heartbeat) @c change to now+gap.
  * One-shot: build TIMER_EXPIRE kmsg and @c ipc_system_send (proxy=true).
- * @c -E_REND_AGAIN / @c -E_REND_NO_MEM → @c change(now+jeffy_ticks);
+ * @c -E_REND_AGAIN / @c -E_REND_IPC_BUSY / @c -E_REND_NO_MEM → @c change(now+jeffy_ticks);
  * otherwise → @c fini (permanent failure drops the EXPIRE — a waiter may
  * never receive it). Must run in IRQ context.
  */

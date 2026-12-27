@@ -128,7 +128,12 @@ static error_t timer_event_deliver_kmsg(rendezvos_timer_event *event,
         ref_put(&msgdata->refcount, free_msgdata_ref_default);
         if (!msg)
                 return -E_REND_NO_MEM;
-        return ipc_system_send(&event->dest, msg, use_system_proxy);
+        error_t e = ipc_system_send(&event->dest, msg, use_system_proxy);
+
+        if (e == -E_IN_PARAM || e == -E_REND_RC_UNEQUAL
+            || e == -E_REND_IPC_BUSY)
+                ref_put(&msg->ms_queue_node.refcount, free_message_ref);
+        return e;
 }
 
 /*timer event ops*/
@@ -333,7 +338,8 @@ static bool timer_deliver_deferred(void *ctx)
                 list_del_init(&event->same_expired_list);
                 error_t e = timer_event_deliver_kmsg(
                         event, KMSG_OP_SYSTEM_TIMER_EXPIRE, true);
-                if (e == -E_REND_AGAIN || e == -E_REND_NO_MEM) {
+                if (e == -E_REND_AGAIN || e == -E_REND_IPC_BUSY
+                    || e == -E_REND_NO_MEM) {
                         list_add_tail(&event->same_expired_list,
                                       &percpu(timer_notify_defer));
                 } else {
@@ -432,7 +438,8 @@ void rendezvos_do_time_irq(struct trap_frame *tf)
                                 current_event,
                                 KMSG_OP_SYSTEM_TIMER_EXPIRE,
                                 true);
-                        if (e == -E_REND_AGAIN || e == -E_REND_NO_MEM) {
+                        if (e == -E_REND_AGAIN || e == -E_REND_IPC_BUSY
+                            || e == -E_REND_NO_MEM) {
                                 /* Retryable: no waiter / slot busy, or OOM. */
                                 tick_t retry_gap = jeffy_ticks ? jeffy_ticks :
                                                                  1;

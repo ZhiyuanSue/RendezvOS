@@ -168,7 +168,7 @@ void register_irq_handler(local_irq_id_t local_irq_id, cpu_id_t cpu_id,
  *
  * @return @c REND_SUCCESS on success.
  * @retval -E_IN_PARAM     Bad ids / trigger / polarity.
- * @retval -E_REND_NOFOUND Not claimed, affinity unset, or no handler.
+ * @retval -E_REND_NOFOUND Not claimed, or affinity unset.
  * @retval -E_RENDEZVOS    Entry has no space ops.
  * @return Else an error from @c space->enable.
  */

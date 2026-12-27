@@ -949,7 +949,7 @@ error_t ipc_system_try_deliver(Message_Port_t* port, Message_t* msg,
                 return -E_REND_RC_UNEQUAL;
         }
         if (!sender)
-                return -E_REND_AGAIN;
+                return -E_REND_IPC_BUSY;
         if (use_system_proxy && !percpu(core_tm))
                 return -E_IN_PARAM;
 
@@ -957,8 +957,8 @@ error_t ipc_system_try_deliver(Message_Port_t* port, Message_t* msg,
                          (u64)NULL,
                          (u64)msg)
             != (u64)NULL) {
-                /* Slot busy: retryable */
-                return -E_REND_AGAIN;
+                /* Slot busy: caller still owns msg. */
+                return -E_REND_IPC_BUSY;
         }
 
         if (use_system_proxy)
@@ -995,14 +995,14 @@ error_t ipc_system_deliver_to(Thread_Base* receiver, Message_t* msg,
         sender = use_system_proxy ? percpu(idle_thread_ptr) :
                                     get_cpu_current_thread();
         if (!sender)
-                return -E_REND_AGAIN;
+                return -E_REND_IPC_BUSY;
 
         if (atomic64_cas((volatile u64*)&sender->send_pending_msg,
                          (u64)NULL,
                          (u64)msg)
             != (u64)NULL) {
-                /* Same as the ipc_system_try_deliver retry */
-                return -E_REND_AGAIN;
+                /* Same as the ipc_system_try_deliver slot-busy path. */
+                return -E_REND_IPC_BUSY;
         }
 
         err = ipc_transfer_message(sender, receiver);

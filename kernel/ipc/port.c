@@ -150,7 +150,9 @@ static void port_clean_thread_queue(Message_Port_t* port)
                                         if (msg) {
                                                 err = ipc_system_deliver_to(
                                                         thread, msg, false);
-                                                if (err != REND_SUCCESS) {
+                                                if (err == -E_IN_PARAM
+                                                    || err == -E_REND_RC_UNEQUAL
+                                                    || err == -E_REND_IPC_BUSY) {
                                                         ref_put(&msg->ms_queue_node
                                                                          .refcount,
                                                                 free_message_ref);

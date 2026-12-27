@@ -222,6 +222,12 @@ Message_t* dequeue_recv_msg(void);
  * (true) or the current thread (false).
  *
  * Ordinary thread IPC stays current-thread-only (@c send_msg / @c recv_msg).
+ *
+ * Ownership is readable from the error code. Pre-stage failures leave @p msg
+ * with the caller: @c -E_IN_PARAM, @c -E_REND_RC_UNEQUAL, @c -E_REND_IPC_BUSY
+ * (no sender persona, or @c send_pending_msg slot busy). After a successful
+ * stage, SUCCESS consumes the message and every post-stage failure cleans the
+ * slot and releases it, including @c -E_REND_AGAIN.
  */
 
 /**
@@ -239,12 +245,14 @@ Message_t* dequeue_recv_msg(void);
  * @param msg Message to deliver.
  * @param use_system_proxy True → stage as the per-CPU idle persona; false →
  *        stage on the current thread.
- * @return @c REND_SUCCESS; @c -E_REND_AGAIN (no waiter / no sender persona /
- *         send_pending slot busy); @c -E_REND_PORT_CLOSED (begin deny/close);
+ * @return @c REND_SUCCESS; @c -E_REND_IPC_BUSY (no sender persona / slot busy;
+ *         caller still owns @p msg); @c -E_REND_AGAIN (no waiter; message
+ *         already released); @c -E_REND_PORT_CLOSED (begin deny/close);
  *         @c -E_REND_RC_UNEQUAL (bad refs); @c -E_REND_NO_MEM (transfer alloc
  *         fail);
  *         @c -E_IN_PARAM (@p port/@p msg NULL, or proxy without @c core_tm);
- *         other transfer errors.
+ *         other transfer errors. Caller still owns @p msg only on
+ *         @c -E_IN_PARAM / @c -E_REND_RC_UNEQUAL / @c -E_REND_IPC_BUSY.
  */
 error_t ipc_system_try_deliver(Message_Port_t* port, Message_t* msg,
                                bool use_system_proxy);
@@ -265,13 +273,14 @@ error_t ipc_system_try_deliver(Message_Port_t* port, Message_t* msg,
  * @param receiver Target thread (@c recv_msg_queue).
  * @param msg Message to deliver.
  * @param use_system_proxy True → idle persona; false → current thread.
- * @return @c REND_SUCCESS; @c -E_REND_AGAIN if receiver exiting, no sender
- *         persona, or send_pending slot busy; @c -E_REND_NO_MSG;
+ * @return @c REND_SUCCESS; @c -E_REND_IPC_BUSY if no sender persona or slot busy
+ *         (caller still owns @p msg); @c -E_REND_AGAIN if receiver is exiting
+ *         (message already released); @c -E_REND_NO_MSG;
  *         @c -E_REND_RC_UNEQUAL if bad refs; @c -E_REND_NO_MEM (transfer
  *         alloc fail);
  *         @c -E_IN_PARAM if @p receiver or @p msg is NULL. Same ownership rule
  *         as @c ipc_system_try_deliver (pre-stage keep; post-stage
- * clean/release).
+ *         clean/release).
  */
 error_t ipc_system_deliver_to(Thread_Base* receiver, Message_t* msg,
                               bool use_system_proxy);

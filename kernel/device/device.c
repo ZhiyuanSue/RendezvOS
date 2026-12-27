@@ -233,12 +233,16 @@ error_t device_request_irq(struct device_node *dev,
                 (void)irq_global_free(gid);
                 return err;
         }
-        entry->ack.fn = ack;
-        entry->ack.ctx = ack_ctx;
+        irq_global_ack_set(entry, ack, ack_ctx);
         irq_atomic_attr_store(&entry->irq_attr, irq_attr_set_used(irq_attr));
 
         err = irq_enable(local, cpu_id, irq->trigger, irq->polarity);
         if (err != REND_SUCCESS) {
+                struct irq_notify_bind unbind = {0};
+
+                /* Delivery state is not occupancy: clear it before free. */
+                irq_global_ack_set(entry, NULL, NULL);
+                (void)irq_notify_global_bind(cpu_id, local, &unbind);
                 (void)irq_global_free(gid);
                 return err;
         }
@@ -250,6 +254,7 @@ error_t device_request_irq(struct device_node *dev,
 error_t device_release_irq(struct device_node *dev, local_irq_id_t local)
 {
         struct arch_global_irq *entry;
+        struct irq_notify_bind unbind = {0};
         error_t err;
 
         if (!dev || local == IRQ_LOCAL_ID_INVALID || !dev->res)
@@ -266,6 +271,11 @@ error_t device_release_irq(struct device_node *dev, local_irq_id_t local)
         err = irq_disable(local);
         if (err != REND_SUCCESS)
                 return err;
+        /* Unbind while local id is still mapped; free does not drop dest. */
+        err = irq_notify_global_bind(entry->cpu_id, local, &unbind);
+        if (err != REND_SUCCESS)
+                return err;
+        irq_global_ack_set(entry, NULL, NULL);
         return irq_global_free((global_irq_id_t)dev->res->irq.hwirq);
 }
 

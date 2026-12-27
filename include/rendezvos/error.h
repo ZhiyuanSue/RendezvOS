@@ -24,6 +24,7 @@ enum Error_t {
         E_REND_NO_MEM, /*Allocation failure*/
         E_REND_PORT_CLOSED, /* Port closed / life not OPEN */
         E_REND_ACCESS, /* Policy deny */
+        E_REND_IPC_BUSY, /* system-send not staged: no sender or slot busy */
 };
 
 #endif
