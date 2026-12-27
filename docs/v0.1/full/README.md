@@ -56,7 +56,8 @@ v0.1/full/
 │   ├── 05-01-系统调用入口.md
 │   ├── 05-02-IRQ向量分配与处理.md
 │   ├── 05-03-平台中断-x86_64-APIC与PIC.md
-│   └── 05-04-平台中断-aarch64-GIC.md
+│   ├── 05-04-平台中断-aarch64-GIC.md
+│   └── 05-05-IRQ重入门控与延迟投递.md
 ├── 06-SMP与同步/
 │   ├── 06-00-SMP启动与处理器拓扑.md
 │   ├── 06-01-per-CPU数据与访问约定.md
@@ -359,6 +360,14 @@ v0.1/full/
 职责：`gic_chip` + DT probe、GICv2 `enable_spi`/EOI/SGI（v3 匹配后失败）
 
 源码：`include/arch/aarch64/gic/gic.h` · `arch/aarch64/gic/gic.c` · `arch/aarch64/gic/gic_v2.c` · `include/arch/aarch64/gic/gic_v2.h` · `arch/aarch64/gic/gic_v3.c` · `include/arch/aarch64/gic/gic_v3.h` · `arch/aarch64/time/generic_time.c` · `include/arch/aarch64/time.h`
+
+---
+
+### [x] [ ] 05-陷阱与中断/05-05-IRQ重入门控与延迟投递.md
+
+职责：**IRQ 重入围栏**（每核 depth、围的是「不允许重入的区段」而非锁）、**延迟队列**（每核 pending 表 + 尾快照代做）、**统一 notify ISR**（已认领全局中断的唯一投递路径 + 合并 + 目标绑定）；对消费方的「一条 notify 代表 N 次中断，必须回读权威状态」约束。编号与占有规则仍在 `05-02-IRQ向量分配与处理.md`
+
+源码：`kernel/trap/irq_reentry_gate.c` · `include/rendezvos/trap/irq_reentry_gate.h` · `kernel/trap/irq_deferred.c` · `include/rendezvos/trap/irq_deferred.h` · `kernel/trap/irq_notify.c` · `include/rendezvos/trap/irq_notify.h` · `include/rendezvos/trap/irq_space_common.h` · `include/rendezvos/device/device.h` · `kernel/time/time.c` · `kernel/mm/map_handler.c` · `arch/*/boot/start_arch.c`
 
 ---
 
