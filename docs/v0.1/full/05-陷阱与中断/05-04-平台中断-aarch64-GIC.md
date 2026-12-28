@@ -32,7 +32,7 @@ GICv2 两块：**GICD（Distributor，全局一份）** 负责 SPI 配置 / 路�
 
 1. **先 `set_vbar_el1`**，IRQ 槽指向 `el*_trap_entry`；否则开中断即崩溃。
 2. **进 IRQ 入口后必须读 IAR**（`gic.read_irq_num`）才能知道 INTID——只靠 VBAR 偏移不够。
-3. 软件侧 `local_irq_id` 必须 = `intid+64`，且已 `register_irq_handler`（设备 SPI：先 `irq_global_alloc`，再 register，再 `irq_enable`，见 `05-02-IRQ向量分配与处理.md`）。
+3. 软件侧 `local_irq_id` 必须 = `intid+64`。本核表内编号须已 `register_irq_handler`；设备 SPI 走 `device_request_irq`（内部 `irq_global_alloc` + 装 `ack` + `irq_enable`），投递一律 `irq_notify_isr`，见 `05-02-IRQ向量分配与处理.md`。
 4. **处理完必须 EOI**（`GICC_EOIR`）；漏 EOI 则同 INTID 可能卡在 active。
 5. **GIC 寄存器必须 DEVICE 属性映射**（`gic_v2_bind` 内 map）——普通缓存页会导致 MMIO 乱序 / 丢失。
 6. **SPI 默认全 mask**；SGI+PPI 在 CPU IF init 时全 unmask——timer / IPI 才能响；外设 SPI 经 `irq_enable` → `enable_spi` 打开。
@@ -53,7 +53,7 @@ GICv2 两块：**GICD（Distributor，全局一份）** 负责 SPI 配置 / 路�
 
 **每核** — `init_interrupt`（VBAR + **立刻 enable IRQ**）之后 `gic.init_cpu_interface`，再注册 IPI / timer。
 
-**驱动** — `irq_global_alloc` + `register_irq_handler` 后经 trap `irq_enable` → `gic.enable_spi(intid, cpu_id, trigger)`（亲和/触发在驱动内）；勿把手写 EC 当设备号。
+**驱动** — `device_request_irq`（内部 `irq_enable` → `gic.enable_spi`）；勿把手写 EC 当设备号。不要对 SPI 调 `register_irq_handler`。
 
 ---
 
@@ -305,7 +305,7 @@ inactive  ──到达──►  pending  ──读 IAR──►  active
    ```
    状态从 pending 变成 active（或 active and pending）。本仓库的 `union irq_source` 与 `TRAP_SET_CPU` 就是按这张布局打包的。
 2. **电平触发**时：设备没把线拉下来，pending 会马上再立起来——ISR 里通常还要处理设备寄存器，不能指望「只读一次 IAR」就让线安静。边沿则一枪一次，除非再来边沿。
-3. 读 IAR 也可能得到 **1020–1022（特殊）** 或 **1023（spurious）**：都不算设备 SPI，**不必写 EOIR**。平台 `arch_irq_spaces_register` 把这段 INTID 挂进 extra irq_space（每核副本、空 ISR、`IRQ_NO_ATTR`），`trap_handler` 因 attr 不写 EOIR。
+3. 读 IAR 也可能得到 **1020–1022（特殊）** 或 **1023（spurious）**：都不算设备 SPI，**不必写 EOIR**。平台 `arch_irq_spaces_register` 把这段 INTID 挂进 extra irq_space（每核副本、认领但不绑 dest、`IRQ_NO_ATTR`），`irq_notify_isr` 只返回，`trap_handler` 因 attr 不写 EOIR。
 4. ISR 结束写 **GICC_EOIR**：应写回与 IAR **相同**的 INTID（SGI 还要同一 CPUID）。合并 EOI 模式下这一下同时做 priority drop 和 deactivate。
 5. **GICC_DIR**：仅分离模式。写 DIR 的顺序必须与读 IAR **相反**（栈式），才能对上「最近一次 ack 的那条」。本实现 **不用 DIR**。
 
@@ -468,7 +468,7 @@ Generic timer 在 EL1 编程 **CNTP_***（non-secure physical）；到期拉高 
 |------|------|
 | BSP 平台一次 | DTB 就绪后 **`gic_probe()`**，再 **`gic.init_distributor`**（另有 `psci_init`，见 `09-05-PSCI与处理器电源-aarch64.md`） |
 | 每核 | **`init_interrupt`**（VBAR + **已 enable IRQ**）之后 **`gic.init_cpu_interface`**，再 `smp_ipi_init`、`rendezvos_time_init` |
-| 设备 SPI | `irq_global_alloc` → `register_irq_handler` → **`irq_enable`**（内部 `gic.enable_spi`） |
+| 设备 SPI | `device_request_irq`（内部 `irq_global_alloc` → 装 `ack` → **`irq_enable`** → `gic.enable_spi`）；要有人收消息再 `irq_notify_global_bind` |
 | IRQ 运行时 | VBAR 入口读 `read_irq_num`(IAR)，得 `local_irq_id=intid+64`，调 handler；attr 含 `NEED_EOI` 时 **`eoi`(EOIR)** |
 
 与 x86 相反：本平台 **先开 IRQ 再配 GICC**（启动窗口，见 §8.2）。
@@ -523,10 +523,10 @@ bool gic.intid_is_pending(u32 intid);
 
 ### 9.4 驱动 checklist（SPI）
 
-1. `irq_global_alloc(global_irq_id /* SPI INTID */, cpu_id, &local_irq_id)`。
-2. `register_irq_handler(local_irq_id, cpu_id, isr, IRQ_NEED_EOI)`。
-3. `irq_enable(...)` → `gic.enable_spi`。
-4. EOI 交给 `trap_handler`；勿在 ISR 内自行 `gic.eoi`，除非明确绕过 `IRQ_NEED_EOI`。
+1. `device_prepare()`，确认 `dev->res->irq.hwirq` 是 SPI INTID。
+2. `device_request_irq(dev, ack, ack_ctx, IRQ_NEED_EOI, &local_irq_id)`（内部 alloc + 装 `ack` + `irq_enable` → `gic.enable_spi`）。
+3. 需要有人收消息时：`irq_notify_global_bind(cpu_id, local_irq_id, &bind)`。
+4. EOI 交给 `trap_handler`；勿在 `ack` 内自行 `gic.eoi`，除非明确绕过 `IRQ_NEED_EOI`。不要对 SPI 调 `register_irq_handler`。
 
 ---
 
@@ -556,6 +556,7 @@ bool gic.intid_is_pending(u32 intid);
 
 ## 13. 变更记录
 
+- 2026-12-27：设备 SPI 改为 `device_request_irq` / `irq_notify_isr`；GIC extra 改为认领但不绑 dest，不再写空 ISR。
 - 2026-12-14：§6.3 `gic_probe` 发现改 `device_find_matching`（不再 `dtb_node_find_by_compatible`）。
 - 2026-12-13：§5.5 表后字面量 `\1\n---\n\n\2` 恢复为分隔线与 `## 6. 数据结构与不变量（软件侧）`。
 - 2026-12-13：跨篇引用改为新区号全文件名。SPI checklist 的 `global_irq_id` 记为 INTID，与 `irq_space_gic_spi.c` 一致（`global_irq_id_base = GIC_SPI_START`）。`NR_ARCH_LOCAL_IRQ` 仍是 `AARCH64_IRQ_TO_TRAP_ID(GIC_SPI_START)`，即 96。

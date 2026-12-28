@@ -79,7 +79,8 @@ POSIX errno 与 Linux 内核的 `error_t` 取向相反：POSIX errno 是正数�
 | `-E_IN_PARAM` | `E_IN_PARAM` | 223 | 几乎全核；最常用 |
 | `-E_RENDEZVOS` | `E_RENDEZVOS` | 95 | 通用失败兜底 |
 | `-E_REND_TEST` | `E_REND_TEST` | 87 | 计数第三，但域几乎仅 `modules/test` 测例判失败 |
-| `-E_REND_AGAIN` | `E_REND_AGAIN` | 15 | 可重试：无 waiter、`send_pending` 槽忙、buddy reclaim 等（**不是** OOM 同义词） |
+| `-E_REND_AGAIN` | `E_REND_AGAIN` | 15 | 可重试：无 waiter、buddy reclaim 等（**不是** OOM 同义词）。`ipc_system_*` 里它只表示 stage 之后的失败 |
+| `-E_REND_IPC_BUSY` | `E_REND_IPC_BUSY` | 4 | `ipc_system_*` stage 前：无 sender 或 `send_pending_msg` 槽忙；调用方仍持有消息 |
 | `-E_REND_NOFOUND` | `E_REND_NOFOUND` | 12 | page_slice / radix / unmap / timer |
 | `-E_REND_NO_MEM` | `E_REND_NO_MEM` | 16 | 分配失败：page_slice(_copy) / region_alloc / device / mm_kernel_utils / ipc / time / fp（`.c` 计数；`powerd.h` inline 另有构造失败路径不计入本表） |
 | `-E_REND_RC_UNEQUAL` | `E_REND_RC_UNEQUAL` | 7 | refcount / ownership：VSpace mask / teardown；msg 坏 ref |
@@ -176,7 +177,7 @@ powerd 的失效面：`powerd_init` 里 `core_tm` 未就绪或 `gen_thread_from_
 ### 7.2 错误码（`error.h`）
 
 ```c
-enum Error_t {                       /* 值连续：1024 起共 12 个 */
+enum Error_t {                       /* 值连续：1024 起共 14 个 */
         REND_SUCCESS = 0,
         E_RENDEZVOS = 1024,  /* 起跳，给小 errno 留位 */
         E_IN_PARAM,          /* 1025 */
@@ -190,6 +191,8 @@ enum Error_t {                       /* 值连续：1024 起共 12 个 */
         E_REND_OVERFLOW,     /* 1033 */
         E_REND_NO_MEM,       /* 1034 */
         E_REND_PORT_CLOSED,  /* 1035 */
+        E_REND_ACCESS,       /* 1036 */
+        E_REND_IPC_BUSY,     /* 1037  ipc_system_* stage 前 */
 };
 /* error_t = int（common/types.h:43） */
 ```
@@ -252,6 +255,8 @@ error_t rendezvos_request_poweroff(void);  /* inline in powerd.h */
 ---
 
 ## 11. 变更记录
+- 2026-12-27：`-E_REND_BUSY` 改名为 `-E_REND_IPC_BUSY`，语义仍是 `ipc_system_*` 的 stage 前失败。
+- 2026-12-27：新增 `-E_REND_BUSY`，专给 `ipc_system_*` 的 stage 前失败；§4.1 补这一行，并收窄 `AGAIN` 在 system-send 上的含义。
 - 2026-12-13：跨篇引用改为区号-区内序全文件名。复测：`kernel_panic` 16 处（`cmain` 十，含 `mm_kernel_mmio_range_init`）；`return -E_REND_NO_MEM` 在 `.c` 为 16（增 region_alloc / device / mm_kernel_utils）。
 - 2026-11-19：底子重评批次——§4.1 复测 `return -E_*`（`.c`）：`E_IN_PARAM` 216→223、`E_REND_TEST` 83→87、`E_REND_PORT_CLOSED` 7→9；注明 `powerd.h` 另有 2 处 `NO_MEM` 不计表；§7 opener。
 - 2026-11-15：Maintainer 复审前可读性通读（篇章架构 / 篇章引用 / 词句）。事实修正三处：① §4.1 计数复测——`return -E_IN_PARAM` 实为 **216**（原 213）、`return -E_REND_NO_MEM` 实为 **10**（原 9），差值恰与新增的 `kernel/task/fp.c`（3 处 `E_IN_PARAM`、1 处 `E_REND_NO_MEM`）吻合；② 同表 `E_REND_NO_MEM` 使用域「buddy / page_slice」不实——实测十处分布在 page_slice(_copy) / ipc / time / fp，buddy 路径并不返回该码；③ `kernel_panic` 调用点「约 15 处」落实为恰 15 处（cmain 九、`trap.c` 一、`time.c` 二、`generic_time.c` 一、`mm_user_utils.c` 二）。词句四处：§1 优雅关机段「原样返回 `-E_RENDEZVOS`」不准——`powerd.h` 实为三类返回（端口缺席 `-E_RENDEZVOS`、构造失败 `-E_REND_NO_MEM`、入队失败原样转发），改为分列；§1「若竟返回」改「若竟然返回」；§7 首电报体改为按四处文件列举；§4.2 x86 玩笑注释按源码原文改 `have no idea,maybe it works`（原多一空格）。引用四处：篇首全文件名缩为 PSCI 篇（`09-05-PSCI与处理器电源-aarch64.md`）、kmsg 篇补号（`04-03-kmsg与TLV序列化.md`）、「见 `04-IPC/` 目录各篇」补反引号、§9「见 43」补反引号。核实属实项：`arch_cpu_relax` 定义于各 ISA `sync/barrier.h`（x86 `pause`、aarch64 `yield`）、`0x604`/`0x92` 宏值与 ACPI 注释、`Soft reset via port 0x92 bit0. unused now`、kmsg opcode `1u`/`2u`、aarch64 `arch_reset` 注释原文、panic/halt 打印序列逐字（含 `(unknown)` NULL 安全）、powerd BSP 运行时判断 / `core_tm` 守卫 / 注册失败先 `delete_message_port_structure` / module 不匹配静默丢弃 / `ref_put` 先于分发 / `unknown opcode %u` / `reboot not implemented`、`E_REND_IPC` 与 `E_REND_ABANDON` 全仓零引用（1027、1029）、枚举 1024–1035 共 12 项、`error_t = int`（`include/common/types.h:43`）、`-E_REND_TEST` 83 处全部在 `modules/test`、riscv64 空分支且无 `power_ctrl.h`、loongarch 无分支。格式扫描（setext / 标题空行 / 分隔线 / 实体 / 引号）无命中。余沿 11-15 精读条目，未变。

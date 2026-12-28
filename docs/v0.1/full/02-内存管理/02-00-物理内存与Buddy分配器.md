@@ -50,7 +50,21 @@ v0.1 · 2026-10-02
 
 本篇要讲清：x86 与 aarch64 各自从哪里读出可用物理内存、`m_regions` 如何建立、保留区间如何扣除、zone 如何划分、buddy 如何分配和释放、分配失败时的 reclaim 约定。
 
-明确不做的事：完整的 NUMA 与多 zone 策略（设计上支持多 zone，目前只启用一个）；以及「NORMAL 不够就自动借用别的 zone」——调用方必须自己选对 `zone->pmm`。
+明确不做的事：完整的 NUMA 与多 zone **策略**（设计上支持多 zone，目前只启用一个）；以及「NORMAL 不够就自动借用别的 zone」——调用方必须自己选对 `zone->pmm`。这是**永久原则**，不是权宜：选哪个 zone 是调用分配器时自然就要确定的事。
+
+**日常路径：** 每个 CPU 走与之对应的 **NORMAL** zone（现今 UMA 下全机一份 `ZONE_NORMAL`；将来 NUMA 下是**本 node 的 NORMAL**）。常见内核对象、页表页、堆整页，默认都从这里来。
+
+**特殊用途：** DMA 等有地址约束的池子是另一些 zone。调用方自选 ≠ 让每个驱动裸挑 `mem_zones[i]`——这类路径应封装成「DMA 专用接口」，内部再指向对应 zone 的 `pmm`。骨架可以长期空着；真正切第二 zone 的触发条件是平台/设备需要，不是 core 自动演进。
+
+**拓扑三层（node / zone / CPU）：**
+
+| 层 | 回答什么 | 现行 | 将来 NUMA |
+|----|----------|------|-----------|
+| **node** | 哪一坨内存与哪一组 CPU「本地」 | 隐式单 node | 固件亲和（SRAT / DTB `numa-node-id`）注解进早期 `m_regions` |
+| **zone** | 某地址窗口归哪套分配策略 | 单 `ZONE_NORMAL` + 可选 early hook 再切 | 每 node 至少一 NORMAL；DMA 等仍是 zone 类型，挂在 node 之下 |
+| **CPU** | 线程跑在哪、默认从哪取页 | 创建时绑核；`VSpace.pmm` / 调用方选 zone | CPU↔node 映射；默认取**本地 node 的 NORMAL** |
+
+node 是固件给出的本地性事实；zone 是软件在 node 内（或跨低址窗口）划的用途窗口，各挂独立 `struct pmm`；CPU 挂在某个 node 上。三者不要混成一个下标：`zone_id` 是 `mem_zones[]` 槽位，不是 proximity domain。
 
 OOM 时换出哪个页面、杀掉哪个进程试图回收页面、回收哪些页，是**兼容层的策略**，不在 core 里实现；core 只留 `pmm_set_reclaim_hook` 这个注入点（见 §4.4）。
 
@@ -516,6 +530,8 @@ make ARCH=x86_64 config && make run
 ---
 
 ## 11. 变更记录
+
+- 2026-12-15：Maintainer 动机口述入库（设计动机维）。
 
 - 2026-12-13：交叉引用改为新区号全名。§4.1 写 `struct region` 小原语与 `m_regions`；`region_allocator` 见 `02-01-区间与region分配器.md`，不在本篇展开。§7.4 `BUDDY_MAXORDER` 误写成页索引篇文件名，改回常量 `10`。
 - 2026-11-29：§6.1 / §7 / §10——aarch64 memmap 改为 `raw_get` MUL + `fdt_read_reg`（废止「手写 4×u32 / 写死 2/2」表述）。

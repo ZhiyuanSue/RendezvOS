@@ -28,7 +28,7 @@ v0.1 · 2026-12-13（对齐现行代码；后续仍会小改）
 | **驱动** | `find_matching` / `prepare` / `unprepare` / `get_mmio` / `request`·`release_irq` | 不调 `ops->…`、不调 `arch_device_irq_route`；发现不必点名 `pci_*` / `dtb_*` |
 | **`device_ops`** | `match`（本节点是否命中一条 `device_match`）；固件 → `dev_res` | 不做平台 Line/cells→GSI/INTID；不发明新 id 空间 |
 | **`arch_device_irq_route`** | 覆盖 `hwirq` 为平台号 + sense | 不见于公开头；仅 `device.c` 调用 |
-| **trap** | `irq_global_alloc` / handler / enable | 不做设备编排 |
+| **trap** | `irq_global_alloc` / `irq_notify_isr` / enable | 不做设备编排 |
 
 **发现（唯一走树入口）：** `device_find_matching` DFS 扫 `dev_root`；`from == NULL` 从根起，非 NULL 从该节点**之后**继续；只借指针。`device_node.refcount` 与全局 `device_tree_lock` **预留**给以后动态生命周期（当前 find **不**持锁、不加减计数）。每节点由 `ops->match` 判断。`struct device_match`：`DEVICE_MATCH_PCI`（vendor/device）、`DEVICE_MATCH_DT_COMPAT` / `DT_NAME` / `DT_TYPE`（共用字段 `str`），表以 `DEVICE_MATCH_END` 结尾。固件模块**不再**提供自带走树的 `find_by_*` / `pci_get_device`。DT `compatible` string list 的有界逐条匹配见 `09-02` §4.3（`strlen_s`）。
 
@@ -119,10 +119,10 @@ PCI `pci_enable_resources`（`enable_hw`）失败语义（对照 `pci_ops.c`）�
 
 ## 5. `device_request_irq` / `release_irq`
 
-- **prepare 不占向量。** 需要投递时在本核调用 `request_irq`：亲和 = `percpu(cpu_number)` → `irq_global_alloc` → `register` → `irq_enable`。
-- `irq_enable` 失败 → `irq_global_free(gid)`；handler 槽按 trap 约定由 free **保留**（migrate 不重注册），下一次 `request` 仍会再 `register`。
-- `release_irq`：须在属主核；`irq_disable` + `irq_global_free`。`disable` 失败则不 free。
-- 无中断 / `hwirq == INVALID` → `-E_REND_NOFOUND`。换核走 trap migrate 口令，不重调 `request_irq`。
+- **prepare 不占向量。** 需要投递时在本核调用 `device_request_irq`：亲和 = `percpu(cpu_number)` → `irq_global_alloc` → 装 `ack` → 存属性 → `irq_enable`。投递走 `irq_notify_isr`；要有人收消息再 `irq_notify_global_bind`。
+- `irq_enable` 失败 → 清 ack、empty bind、再 `irq_global_free(gid)`。free 只卸占用，回滚路径必须自己清投递状态。
+- `release_irq`：须在属主核；`irq_disable` → unbind dest → `irq_global_ack_set(..., NULL, NULL)` → `irq_global_free`。`disable` 或 unbind 失败则不 free。
+- 无中断 / `hwirq == INVALID` → `-E_REND_NOFOUND`。换核走 trap migrate 口令；四步不清 `ack`/`notify`，线已被重新 alloc，**不要**再调 `device_request_irq`。
 
 ---
 
@@ -161,6 +161,8 @@ core 无单独覆盖 `device_prepare` / `dev_res` 的测试用例。间接覆盖
 ---
 
 ## 9. 变更记录
+- 2026-12-27：`irq_global_free` 只卸占用；`device_release_irq` / request 失败回滚先 unbind 并清 ack。下一条同日记录里的「free 清 ack/notify」已被本条取代。
+- 2026-12-27：`device_request_irq` 改为 alloc → 装 `ack` → enable；free 清 `ack`/`notify`，不再写「保留 handler」。
 - 2026-12-14：删 PCI `ref_count`；`device_node.refcount` + `device_tree_lock` 预留动态生命周期。
 - 2026-12-14：发现段交叉引用 `09-02` §4.3（COMPAT + `strlen_s`）。
 - 2026-12-14：发现收干净——删 DTB `find_by_*` / `_dtb_node_find` 与 `pci_get_device`；match 键扩 `DT_COMPAT`/`NAME`/`TYPE`；走树仅 `device_find_matching`。

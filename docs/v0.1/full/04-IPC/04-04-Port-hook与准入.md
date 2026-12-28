@@ -21,6 +21,8 @@ v0.1 · 2026-09-27（2026-11-19：匿名 / 具名拆分定稿）
 
 如果把 Linux namespace 一类策略硬塞进匿名 `send_msg`，core 就会绑死某一种安全模型。线程侧已有 `thread_append_hooks`；具名 port 侧做类似设计：一份 **`port_append_hooks_t`**（通常是静态表，经指针挂到具名 port 上），加上 **`Named_Message_Port_t.append_info[]`**（按 `append_info_len` 与具名对象同块分配），再配上 `init` / `fini` 与 **`ops_allow`**。
 
+**`ops_allow` 的动机是可见性，不是「防谁」的威胁模型：** 为将来 namespace / 类似微内核权限划分留注入点（可对照以 capability/namespace 方式隔离 IPC 可见性的设计），让兼容层决定「按名能否看见、能否经具名路径收发」。它不是安全边界上的防御墙；匿名路径握指针即视为允许，也说明 core 并不靠 hook 做强制隔离。
+
 core 不内置 capability 之类的安全模型；策略放在外面，默认全放行。`hooks` 或 `ops_allow` 为 `NULL` 时，效果和「没有挂 hook」一样：一律放行。
 
 ---
@@ -210,6 +212,8 @@ cd core && make ARCH=x86_64 config && make run
 ---
 
 ## 11. 变更记录
+
+- 2026-12-15：Maintainer 动机口述入库（设计动机维）。
 
 - 2026-12-13：交叉引用改为新区号全文件名；结构注释与 `owner_list` 的裸号 19 补全。`ops_allow` 的 `lookup_name` 规则对照 `named_port.c`（仅 LOOKUP 可非空），未改。
 

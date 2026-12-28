@@ -12,8 +12,11 @@ v0.1 · 2026-12-13
 
 两层东西：
 
-1. **`struct region { addr, len }`** —— 半开区间 `[addr, addr+len)`。小原语在 `common/mm.h`：`region_set`、`region_from_bounds`、`region_end`、`region_is_zero`、`region_overflow`、`region_equal`、`region_overlap`、`region_contains`、`region_left_adjacent`。boot 的 `m_regions`、PCI BAR、`page_chunk_node` 都嵌或使用它。挖洞、差分不放进 `common/mm.h`，留在各调用方。
-2. **`region_allocator`** —— 运行期**有序 free-list** 区间分配：可插拔 `select`（first / next / best / worst-fit），`alloc`/`free` 都带长度。
+1. **`struct region { addr, len }`** —— 半开区间 `[addr, addr+len)`。小原语在 `common/mm.h`：`region_set`、`region_from_bounds`、`region_end`、`region_is_zero`、`region_overflow`、`region_equal`、`region_overlap`、`region_contains`、`region_left_adjacent`。boot 的 `m_regions`、PCI BAR、`page_chunk_node` 都嵌或使用它。挖洞、差分不放进 `common/mm.h`，留在各调用方。**抽出来的是区间几何，不是分配器。**
+
+2. **`region_allocator`** —— 运行期**有序 free-list** 区间分配：可插拔 `select`（first / next / best / worst-fit），`alloc`/`free` 都带长度。现行主消费者是 **MMIO 的内核 VA arena**（`map_kernel_mmio_range`）：底下不是 buddy，而是设备树/平台给出的一段物理窗 + 软件划出的 VA 空洞。`02-00` 总图管的是 NORMAL zone 的普通 RAM；identity 终身窗与 MMIO 是另外两条内存形态，本分配器服务后者的 VA 记账。注入 `node_alloc`/`node_free` 是为了可替换节点来源（也可再包一层内置堆），不是为了测试框架本身——目前用外部工厂就够，尚未觉得有必要内置固定大小堆。
+
+四种 fit 都留下，是通用区间分配器的基本能力；调用方当然可以只用 first-fit（MMIO 现状即如此）。公开四种是稳定的可选项，不是「预留但未承诺」的半吊子 API。
 
 ```c
 struct region_node {
@@ -97,6 +100,8 @@ struct region_allocator {
 ---
 
 ## 5. 变更记录
+
+- 2026-12-15：Maintainer 动机口述入库（设计动机维）。
 
 - 2026-12-13：MMIO 消费者改为**字节**量度（页对齐长度）；篇首说明同步。
 - 2026-12-13：§3 补「何时选哪种 fit」与 §3.1 错误码表（对照 `region_alloc.c`）。
