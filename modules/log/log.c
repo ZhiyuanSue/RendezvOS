@@ -178,6 +178,7 @@ void log_put_byte(char ch)
 
 void log_put_locked(const u8 *buf, u64 len)
 {
+        u64 flags = arch_irq_local_save();
 #ifdef SMP
         lock_mcs(&log_spin_lock_ptr, &percpu(log_spin_lock));
 #endif
@@ -186,6 +187,7 @@ void log_put_locked(const u8 *buf, u64 len)
 #ifdef SMP
         unlock_mcs(&log_spin_lock_ptr, &percpu(log_spin_lock));
 #endif
+        arch_irq_local_restore(flags);
 }
 
 /* Output a character to log sinks (see `log_put_byte`). */
