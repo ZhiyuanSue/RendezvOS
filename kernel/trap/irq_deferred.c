@@ -4,13 +4,7 @@
 #include <rendezvos/smp/percpu.h>
 #include <rendezvos/trap/irq_deferred.h>
 #include <rendezvos/trap/irq_space.h>
-#ifdef _AARCH64_
-#include <arch/aarch64/sys_ctrl.h>
-#elif defined(_X86_64_)
-#include <arch/x86_64/sys_ctrl.h>
-#else
-#error "irq_deferred.c requires arch_irq_local_save/restore"
-#endif
+#include <rendezvos/trap/sys_ctrl.h>
 
 DEFINE_PER_CPU(struct list_entry, irq_pending_list);
 

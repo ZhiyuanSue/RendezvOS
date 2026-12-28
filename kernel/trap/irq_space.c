@@ -10,13 +10,7 @@
 #include <rendezvos/trap/irq_space.h>
 #include <rendezvos/trap/irq_notify.h>
 #include <rendezvos/common.h>
-#ifdef _AARCH64_
-#include <arch/aarch64/sys_ctrl.h>
-#elif defined(_X86_64_)
-#include <arch/x86_64/sys_ctrl.h>
-#else
-#error "irq_space.c requires arch_irq_local_save/restore"
-#endif
+#include <rendezvos/trap/sys_ctrl.h>
 
 /*local part have no life cycle problem, for it's forever exist*/
 DEFINE_PER_CPU(struct local_irq, local_irq_vector[NR_ARCH_LOCAL_IRQ]);

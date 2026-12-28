@@ -4,13 +4,7 @@
 #include <common/stdbool.h>
 #include <rendezvos/error.h>
 #include <modules/log/log.h>
-#ifdef _AARCH64_
-#include <arch/aarch64/sys_ctrl.h>
-#elif defined(_X86_64_)
-#include <arch/x86_64/sys_ctrl.h>
-#else
-#error "ebr.c requires arch_irq_local_save/restore"
-#endif
+#include <rendezvos/trap/sys_ctrl.h>
 
 extern int NR_CPU;
 

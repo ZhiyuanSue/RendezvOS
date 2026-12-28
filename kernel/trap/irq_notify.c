@@ -14,13 +14,7 @@
 #include <rendezvos/trap/irq_deferred.h>
 #include <rendezvos/trap/irq_notify.h>
 #include <rendezvos/trap/trap.h>
-#ifdef _AARCH64_
-#include <arch/aarch64/sys_ctrl.h>
-#include <arch/aarch64/sync/barrier.h>
-#else
-#include <arch/x86_64/sys_ctrl.h>
-#include <arch/x86_64/sync/barrier.h>
-#endif
+#include <rendezvos/trap/sys_ctrl.h>
 
 /*
  * One bind at a time per owner CPU. Payload lives here; the soft IPI is only
@@ -51,7 +45,8 @@ bool irq_notify_deliver_deferred(void *ctx)
         if (!ipc_dest_get(&notify->dest))
                 return true;
 
-        Msg_Data_t *data = kmsg_create(notify->module, notify->opcode, "q", notify->token);
+        Msg_Data_t *data =
+                kmsg_create(notify->module, notify->opcode, "q", notify->token);
         if (!data)
                 goto out_put_dest;
         Message_t *msg = create_message_with_msg(data);
@@ -62,7 +57,7 @@ bool irq_notify_deliver_deferred(void *ctx)
         error_t e = ipc_system_send(&notify->dest, msg, true);
         if (e == REND_SUCCESS) {
                 ipc_dest_put(&notify->dest);
-				/*if send success, deferred is not needed, so return false. */
+                /*if send success, deferred is not needed, so return false. */
                 return false;
         }
         if (e == -E_IN_PARAM || e == -E_REND_RC_UNEQUAL
@@ -82,21 +77,21 @@ void irq_notify_isr(struct trap_frame *tf)
                 return;
         local_irq_id = (local_irq_id_t)TRAP_ID((tf->trap_info));
         if (irq_global_find(local_irq_id, CPU_ID_INVALID, &entry)
-                    != REND_SUCCESS)
+            != REND_SUCCESS)
                 return;
         if (entry->ack.fn)
                 entry->ack.fn(entry->ack.ctx);
         /* Unbound: ack only. There is no dest to notify. */
         if (!ipc_dest_ok(&entry->notify.dest))
                 return;
-		/*this irq have deferred, no need to add a pending node again.*/
+        /*this irq have deferred, no need to add a pending node again.*/
         if (!list_node_is_detached(&entry->deferred.link))
                 return;
         if (irq_reentry_busy()) {
                 irq_deferred_pend(&entry->deferred);
                 return;
         }
-		/*this round deferred have failed, must deferred agein. */
+        /*this round deferred have failed, must deferred agein. */
         if (irq_notify_deliver_deferred(&entry->notify))
                 irq_deferred_pend(&entry->deferred);
 }
@@ -164,7 +159,7 @@ static error_t irq_notify_bind_remote(cpu_id_t cpu_id,
         }
 
         while (atomic64_load((volatile const u64 *)&msg->done_gen.counter)
-               != (u64)expect_gen)
+               < (u64)expect_gen)
                 arch_cpu_relax();
         return msg->result;
 }
