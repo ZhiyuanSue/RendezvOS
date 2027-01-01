@@ -52,7 +52,7 @@ enum TRAP_NUM {
  *
  * TRAP_ARCH_USED defines the UPPER BOUND of the exception vector range (0-31).
  * It is used as:
- *   - Array size: static enum trap_class x86_trap_class_map[TRAP_ARCH_USED]
+ *   - Array size: static const struct arch_trap_desc x86_trap_class_map[TRAP_ARCH_USED]
  *   - Loop bound: for (i = 0; i < TRAP_ARCH_USED; i++)
  *
  * TRAP_ARCH_USED is NOT:

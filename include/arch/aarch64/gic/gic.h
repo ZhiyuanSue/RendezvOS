@@ -83,15 +83,14 @@ enum gic_version {
 
 /**
  * Ack / EOI payload for @c gic.read_irq_num / @c gic.eoi.
- * GICv2 packing: INTID[9:0] + CPUID[12:10] from GICC_IAR/EOIR.
  */
 union irq_source {
-        u64 irq_source_value;
+        u64 value;
         struct {
-                u64 irq_id : 10;
-                u64 cpu_id : 3;
-        } __attribute__((packed));
-} __attribute__((packed));
+                u32 id;
+                u32 cpu;
+        };
+};
 
 struct gic_chip {
         enum gic_version version;

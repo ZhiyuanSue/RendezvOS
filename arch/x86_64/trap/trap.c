@@ -2,6 +2,7 @@
 #include <rendezvos/smp/percpu.h>
 #include <arch/x86_64/sys_ctrl.h>
 #include <arch/x86_64/sys_ctrl_def.h>
+#include <arch/x86_64/thread_arch.h>
 #include <arch/x86_64/power_ctrl.h>
 #include <arch/x86_64/PIC/IRQ.h>
 #include <arch/x86_64/PIC/LocalAPIC.h>
@@ -104,31 +105,60 @@ bool arch_irq_local_pending(local_irq_id_t local_irq_id)
         return lapic_get_vec((int)local_irq_id, lapic_irr_type)
                || lapic_get_vec((int)local_irq_id, lapic_isr_type);
 }
-/* Mapping table: x86_64 trap ID -> trap_class */
-static const enum trap_class x86_trap_class_map[TRAP_ARCH_USED] = {
-        [TRAP_DE] = TRAP_CLASS_DIVIDE_ERROR,
-        [TRAP_DB] = TRAP_CLASS_DEBUG, /* Debug exception */
-        [TRAP_NMI] = TRAP_CLASS_IRQ,
-        [TRAP_BP] = TRAP_CLASS_BREAKPOINT,
-        [TRAP_OF] = TRAP_CLASS_OVERFLOW,
-        [TRAP_BR] = TRAP_CLASS_UNKNOWN, /* BOUND instruction (obsolete) */
-        [TRAP_UD] = TRAP_CLASS_ILLEGAL_INSTR,
-        [TRAP_NM] = TRAP_CLASS_FP_FAULT,
-        [TRAP_DF] = TRAP_CLASS_DOUBLE_FAULT, /* Double fault */
-        [TRAP_CSO] = TRAP_CLASS_UNKNOWN, /* Coprocessor Segment Overrun
-                                            (obsolete) */
-        [TRAP_TS] = TRAP_CLASS_SEGMENT_FAULT, /* Invalid TSS */
-        [TRAP_NP] = TRAP_CLASS_SEGMENT_FAULT, /* Segment Not Present */
-        [TRAP_SS] = TRAP_CLASS_STACK_FAULT,
-        [TRAP_GP] = TRAP_CLASS_GP_FAULT,
-        [TRAP_PF] = TRAP_CLASS_PAGE_FAULT,
-        [TRAP_MF] = TRAP_CLASS_FP_FAULT,
-        [TRAP_AC] = TRAP_CLASS_ALIGNMENT,
-        [TRAP_MC] = TRAP_CLASS_MACHINE_CHECK,
-        [TRAP_XM] = TRAP_CLASS_FP_FAULT,
-        [TRAP_VE] = TRAP_CLASS_VIRTUALIZATION, /* Virtualization Exception */
-        [TRAP_SE] = TRAP_CLASS_SECURITY, /* Security Exception */
+/*
+ * Exception vectors 0..31. inherit_irq_state is false for NMI and the fatal
+ * double-fault / machine-check rows. Unlisted vectors keep the previous
+ * zero class (TRAP_CLASS_PAGE_FAULT) so fixed registration coverage does
+ * not change; they are still sync vectors, so inherit_irq_state is true.
+ */
+static const struct arch_trap_desc x86_trap_class_map[TRAP_ARCH_USED] = {
+        [TRAP_DE] = {TRAP_CLASS_DIVIDE_ERROR, true},
+        [TRAP_DB] = {TRAP_CLASS_DEBUG, true},
+        [TRAP_NMI] = {TRAP_CLASS_IRQ, false},
+        [TRAP_BP] = {TRAP_CLASS_BREAKPOINT, true},
+        [TRAP_OF] = {TRAP_CLASS_OVERFLOW, true},
+        [TRAP_BR] = {TRAP_CLASS_UNKNOWN, true},
+        [TRAP_UD] = {TRAP_CLASS_ILLEGAL_INSTR, true},
+        [TRAP_NM] = {TRAP_CLASS_FP_FAULT, true},
+        [TRAP_DF] = {TRAP_CLASS_DOUBLE_FAULT, false},
+        [TRAP_CSO] = {TRAP_CLASS_UNKNOWN, true},
+        [TRAP_TS] = {TRAP_CLASS_SEGMENT_FAULT, true},
+        [TRAP_NP] = {TRAP_CLASS_SEGMENT_FAULT, true},
+        [TRAP_SS] = {TRAP_CLASS_STACK_FAULT, true},
+        [TRAP_GP] = {TRAP_CLASS_GP_FAULT, true},
+        [TRAP_PF] = {TRAP_CLASS_PAGE_FAULT, true},
+        [TRAP_RESERVED] = {TRAP_CLASS_PAGE_FAULT, true},
+        [TRAP_MF] = {TRAP_CLASS_FP_FAULT, true},
+        [TRAP_AC] = {TRAP_CLASS_ALIGNMENT, true},
+        [TRAP_MC] = {TRAP_CLASS_MACHINE_CHECK, false},
+        [TRAP_XM] = {TRAP_CLASS_FP_FAULT, true},
+        [TRAP_VE] = {TRAP_CLASS_VIRTUALIZATION, true},
+        [TRAP_21] = {TRAP_CLASS_PAGE_FAULT, true},
+        [TRAP_22] = {TRAP_CLASS_PAGE_FAULT, true},
+        [TRAP_23] = {TRAP_CLASS_PAGE_FAULT, true},
+        [TRAP_24] = {TRAP_CLASS_PAGE_FAULT, true},
+        [TRAP_25] = {TRAP_CLASS_PAGE_FAULT, true},
+        [TRAP_26] = {TRAP_CLASS_PAGE_FAULT, true},
+        [TRAP_27] = {TRAP_CLASS_PAGE_FAULT, true},
+        [TRAP_28] = {TRAP_CLASS_PAGE_FAULT, true},
+        [TRAP_29] = {TRAP_CLASS_PAGE_FAULT, true},
+        [TRAP_SE] = {TRAP_CLASS_SECURITY, true},
+        [TRAP_31] = {TRAP_CLASS_PAGE_FAULT, true},
 };
+
+u64 arch_trap_inherit_irq(struct trap_frame *tf)
+{
+        u64 flags = arch_irq_local_save();
+
+        if (!tf)
+                return flags;
+        local_irq_id_t trap_id = (local_irq_id_t)TRAP_ID(tf->trap_info);
+        if (trap_id < TRAP_ARCH_USED
+            && x86_trap_class_map[trap_id].inherit_irq_state
+            && (tf->eflags & X86_RFLAGS_IF))
+                arch_irq_local_enable();
+        return flags;
+}
 
 /* Fixed trap handlers indexed by trap_class */
 static fixed_trap_handler_t fixed_trap_handlers[TRAP_CLASS_UNKNOWN];
@@ -167,7 +197,7 @@ void arch_populate_trap_info(struct trap_frame *tf,
 
         /* Map to trap_class */
         if (trap_id < TRAP_ARCH_USED) {
-                info->trap_class = x86_trap_class_map[trap_id];
+                info->trap_class = x86_trap_class_map[trap_id].class;
         } else if (trap_id >= 32) {
                 info->trap_class = TRAP_CLASS_IRQ;
         } else {
@@ -242,7 +272,7 @@ void arch_register_fixed_trap(enum trap_class trap_class,
 
         /* Reverse mapping: install on every CPU's local slot for that id. */
         for (int trap_id = 0; trap_id < TRAP_ARCH_USED; trap_id++) {
-                if (x86_trap_class_map[trap_id] != trap_class)
+                if (x86_trap_class_map[trap_id].class != trap_class)
                         continue;
                 for (cpu_id_t cpu_id = 0;
                      cpu_id < (cpu_id_t)RENDEZVOS_MAX_CPU_NUMBER;

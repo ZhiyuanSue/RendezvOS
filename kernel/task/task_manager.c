@@ -6,6 +6,7 @@
 #include <rendezvos/mm/allocator.h>
 #include <rendezvos/mm/kmalloc.h>
 #include <rendezvos/task/ebr.h>
+#include <rendezvos/trap/sys_ctrl.h>
 extern Thread_Base* boot_thread_ptr;
 extern Thread_Base* idle_thread_ptr;
 DEFINE_PER_CPU(Task_Manager*, core_tm);
@@ -99,35 +100,11 @@ void print_sche_info(Thread_Base* old, Thread_Base* new)
                 }
         }
 }
-/*
- * DO NOT CHANGE THE FOLLOWING COMMENTS:
- * For most operating systems, the schedule function is typically invoked while
- * interrupts are disabled. Its core purpose is to prevent the following
- * scenario: during schedule, an interrupt occurs, causing the process to enter
- * another interrupt, and then schedule being called again in that nested
- * interrupt. Our OS does not disable interrupts around schedule because it's
- * unnecessary.
- *
- * More specifically, a user entering kernel mode happens in two ways: active
- * syscall and passive interrupt (though this may not constitute a complete
- * classification, merely distinguishing active and passive is sufficient). For
- * interrupt-based entry into kernel, although schedule is called upon exiting,
- * at that point interrupts are disabled, so no further nesting into another
- * interrupt occurs. For syscall-based entry, interrupts may recur, but our
- * interrupt framework is designed so that auto-schedule at trap exit only if
- * the interrupted context was user; therefore, even if interrupted and nested,
- * the issue remains manageable.
- *
- * The real problem lies in trap handlers: when an interrupt is raised and an
- * attempt is made to perform blocking I/O via IPC or similar mechanisms, this
- * triggers nested schedule. So we must agree that within interrupt handlers,
- * messages must be sent non-blocking, and schedule operations must not be
- * permitted. It should also not try to get the sched_lock to avoid deadlock.
- */
 void schedule(Task_Manager* tm)
 {
         if (!tm)
                 return;
+        u64 irq_flags = arch_irq_local_save();
         /*
          * Cross-CPU kfree queues are per-CPU: remote frees land on the owner
          * allocator’s MSQs. kalloc/kfree entry also drains, but a CPU that
@@ -197,11 +174,13 @@ void schedule(Task_Manager* tm)
         thread_set_status(tm->current_thread, thread_status_running);
         unlock_cas(&tm->sched_lock);
         switch_to(&(curr->ctx), &(tm->current_thread->ctx));
+        arch_irq_local_restore(irq_flags);
         return;
 use_old_thread:
         tm->current_thread = curr;
         thread_set_status_with_expect(
                 curr, thread_status_ready, thread_status_running);
         unlock_cas(&tm->sched_lock);
+        arch_irq_local_restore(irq_flags);
         return;
 }

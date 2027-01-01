@@ -36,54 +36,21 @@ cpu_id_t BSP_ID = 0;
 struct cpuinfo cpu_info = {0};
 DEFINE_PER_CPU(struct dtb_device_node *, cpu_device_node);
 
-/*
- * Merge user PSTATE I (from SPSR at trap entry) into live DAIF.
- * D/A/F stay as the current kernel policy (typically masked after exception
- * entry). Aligns with x86 syscall entry sti intent: syscall window respects
- * user IF when set.
- */
-static void arch_inherit_daif_i_from_user(u64 spsr)
-{
-        u64 live;
-
-        mrs("DAIF", live);
-        live = (live & ~PSTATE_DAIF_I) | (spsr & PSTATE_DAIF_I);
-        msr("DAIF", live);
-        isb();
-}
-
-/*
- * TRAP_CLASS_SYSCALL fixed handler: arch entry glue, then portable syscall().
- * EL0 SVC only: save live DAIF, inherit user I for the syscall window, restore
- * on return (same pattern as x86 sti/cli around the syscall body).
- * Same-EL SVC (EC 0x18) keeps kernel DAIF policy unchanged.
- */
-static void arch_syscall_helper(struct trap_info *info)
-{
-        struct trap_frame *tf = info ? info->tf : NULL;
-        u64 saved_daif = 0;
-        bool from_user = info && info->is_user;
-
-        if (from_user) {
-                mrs("DAIF", saved_daif);
-                arch_inherit_daif_i_from_user(tf->SPSR);
-        }
-        syscall(tf);
-        if (from_user) {
-                msr("DAIF", saved_daif);
-                isb();
-        }
-}
-
-/*
- * Bind syscall via trap_class; arch_register_fixed_trap() reverse-scans
- * aarch64_ec_to_trap_class() (EC 0x15 -> TRAP_CLASS_SYSCALL).
- */
+/*For aarch64, syscall is just a normal trap, and the irq inherite is set in
+ * trap handler.*/
 static void init_syscall(void)
 {
-        arch_register_fixed_trap(
-                TRAP_CLASS_SYSCALL, arch_syscall_helper, IRQ_NO_ATTR);
+        cpu_id_t cpu_id = percpu(cpu_number);
+
+        for (u64 ec = 0; ec < AARCH64_IRQ_OFFSET; ec++) {
+                if (aarch64_ec_map[ec].class == TRAP_CLASS_SYSCALL)
+                        register_irq_handler((local_irq_id_t)ec,
+                                             cpu_id,
+                                             syscall,
+                                             IRQ_NO_ATTR);
+        }
 }
+
 /*
  * @brief get_cpu_info read some cpu register and read the cpu infomation to the
  * structure cpu_info

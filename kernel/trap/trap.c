@@ -4,6 +4,7 @@
 #include <rendezvos/task/thread.h>
 #include <rendezvos/trap/trap.h>
 #include <rendezvos/trap/irq_notify.h>
+#include <rendezvos/trap/sys_ctrl.h>
 #include <rendezvos/system/panic.h>
 
 extern Task_Manager *core_tm;
@@ -82,6 +83,7 @@ void trap_handler(struct trap_frame *tf)
         void (*handler)(struct trap_frame *) = NULL;
         u64 attr = IRQ_NO_ATTR;
         struct arch_global_irq *global_entry = NULL;
+        u64 irq_flags = arch_trap_inherit_irq(tf);
 
         if (irq_trap_is_local(local_irq_id)) {
                 struct local_irq *local_entry =
@@ -105,6 +107,7 @@ void trap_handler(struct trap_frame *tf)
                 arch_unknown_trap_handler(tf);
                 kernel_panic("Unhandled trap: unknown IRQ");
         }
+        arch_irq_local_restore(irq_flags);
         if (irq_attr_need_eoi(attr)) {
                 arch_local_eoi(tf->trap_info);
                 if (global_entry && global_entry->space

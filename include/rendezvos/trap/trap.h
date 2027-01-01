@@ -140,6 +140,16 @@ void arch_register_fixed_trap(enum trap_class trap_class,
                               fixed_trap_handler_t handler, u64 irq_attr);
 
 /**
+ * @brief Save local IRQ flags and, for an inheriting sync trap, copy the enable
+ * bit.
+ *
+ * Always returns the flags from @c arch_irq_local_save. Opens IRQs only when
+ * the arch table row has @c inherit_irq_state and the frame had IRQs
+ * enabled.Caller restores the returned flags before EOI.
+ */
+u64 arch_trap_inherit_irq(struct trap_frame *tf);
+
+/**
  * @brief Install or clear a local ISR for @p local_irq_id on @p cpu_id.
  *
  * Local ids write that CPU's @c local_irq_vector slot. Caller may target

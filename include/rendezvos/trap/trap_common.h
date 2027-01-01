@@ -109,6 +109,15 @@ enum trap_class {
 };
 
 /*
+ * Arch trap-table row. class is the portable semantic. inherit_irq_state is
+ * true when trap_handler may copy the interrupted frame's IRQ enable state.
+ */
+struct arch_trap_desc {
+        enum trap_class class;
+        bool inherit_irq_state;
+};
+
+/*
  * Compile-time check: Ensure trap_class fits in u8.
  *
  * This check ensures that the number of trap classes doesn't exceed 255,

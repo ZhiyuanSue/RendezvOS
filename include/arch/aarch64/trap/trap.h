@@ -1,23 +1,14 @@
 #ifndef _RENDEZVOS_AARCH64_TRAP_H_
 #define _RENDEZVOS_AARCH64_TRAP_H_
-#include <common/bit.h>
 #include <common/types.h>
 #include <arch/aarch64/sys_ctrl_def.h>
+#include <arch/aarch64/gic/gic.h>
 #include <rendezvos/smp/cpu_id.h>
 #include <rendezvos/trap/trap_common.h>
 #include "irq_space.h"
 #include "trap_def.h"
 
-#define TRAP_ID(trap_info)  (trap_info & AARCH64_TRAP_ID_MASK)
-#define TRAP_SRC(trap_info) (trap_info & AARCH64_TRAP_SRC_MASK)
-#define TRAP_GET_CPU(trap_info) \
-        (((trap_info)&AARCH64_TRAP_CPU_MASK) >> AARCH64_TRAP_CPU_SHIFT)
-#define TRAP_SET_CPU(trap_info, cpu_id)                                  \
-        set_mask_u64(clear_mask_u64((trap_info), AARCH64_TRAP_CPU_MASK), \
-                     (((u64)(cpu_id) << AARCH64_TRAP_CPU_SHIFT)          \
-                      & AARCH64_TRAP_CPU_MASK))
-#define AARCH64_TRAP_GET_SRC_EL(trap_info) \
-        ((trap_info & AARCH64_TRAP_SRC_EL_MASK) >> AARCH64_TRAP_SRC_EL_SHIFT)
+#define TRAP_ID(trap_info) (((union irq_source)trap_info).id)
 
 /*
  * aarch64 specific trap information structure.
@@ -47,11 +38,13 @@ struct aarch64_trap_info {
 void arch_populate_trap_info(struct trap_frame *tf,
                              struct aarch64_trap_info *info);
 
+/*
+ * EC → class + inherit. Index is ESR.EC / local trap id in
+ * [0, AARCH64_IRQ_OFFSET). 
+ */
+extern const struct arch_trap_desc aarch64_ec_map[AARCH64_IRQ_OFFSET];
+
 struct trap_frame {
-#define AARCH64_TRAP_SRC_EL_SHIFT (56)
-#define AARCH64_TRAP_SRC_EL_MASK  (0xfUL << AARCH64_TRAP_SRC_EL_SHIFT)
-#define AARCH64_TRAP_SRC_EL_0     (0UL)
-#define AARCH64_TRAP_SRC_EL_1     (1UL)
         u64 trap_info;
         u64 REGS[31];
 

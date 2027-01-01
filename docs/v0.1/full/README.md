@@ -327,7 +327,7 @@ v0.1/full/
 
 职责：`trap_class`、`arch_register_fixed_trap`、`trap_frame`、与 personality 弱符号边界
 
-源码：`kernel/trap/trap.c` · `include/rendezvos/trap/trap.h` · `include/rendezvos/trap/trap_common.h` · `arch/x86_64/trap/trap_vec.S` · `arch/aarch64/trap/trap_vec.S`
+源码：`kernel/trap/trap.c` · `include/rendezvos/trap/trap.h` · `include/rendezvos/trap/trap_common.h` · `arch/x86_64/trap/trap_vec.S` · `arch/aarch64/trap/trap_vec.S` · `include/arch/aarch64/trap/trap_def.h`
 
 ---
 

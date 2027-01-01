@@ -22,7 +22,7 @@ ARM 应用核（EL1）被中断时：
 1. 硬件屏蔽 DAIF 中的 I（及通常更多位），保存 SPSR / ELR，跳到 **VBAR_EL1** 上对应的 **IRQ** 槽（Current EL 或 Lower EL）；
 2. **不**携带「这是第几号外设」——要自己询问 GIC；
 3. 读 **GICC_IAR** 得到 **INTID**（及 SGI 时的 CPUID）；
-4. 软件用 INTID 分发；需要 EOI 时写 **GICC_EOIR**（通常写回 IAR 原值；1020–1023 不写）。
+4. 软件用 INTID 分发；需要 EOI 时写 **GICC_EOIR**（SGI 还要写回这次 IAR 的 CPUID；1020–1023 不写）。GICv2 驱动把 IAR 拆进软件 `union irq_source`，EOI 再按 EOIR 布局拼回去。
 
 core 把 INTID 映成 `local_irq_id = intid + 64`。槽位分三段：**[0,64)** 留给 ESR.EC 固定陷阱；**[64,96)** 是 SGI/PPI（64+0–15、64+16–31），由每核 `init_cpu_interface` 结构性打开；**≥96** 才是全局投递段。分界线即 `NR_ARCH_LOCAL_IRQ = 96`：以下查每核 `local_irq_vector` 本地分发，以上走 irq_space（SPI；以及 IAR **1020–1023** 的 extra space，`IRQ_NO_ATTR`、不写 EOIR）。两路之别见 `05-02-IRQ向量分配与处理.md`。宏名仍带 `TRAP_ID`：`AARCH64_IRQ_TO_TRAP_ID` / `AARCH64_TRAP_ID_TO_IRQ`。
 
@@ -152,7 +152,7 @@ GICD_SGIR（写）：
           0b11 = 保留
 ```
 
-SGI 的 pending 要用「INTID + 源 CPU + 目标 CPU」才能说清楚：两个核可以同时向第三核发送**同一个** SGI 号，GIC 仍能分别记录；**同一个 CPU 不能**对同一 INTID 叠加两次还没被 ack 的相同源。读 IAR 时会带回源 CPUID（IAR[12:10]，GICv2 常见 3 bit，最多区分 8 个源），EOIR 必须写回去——这就是 trap_info 里 `TRAP_SET_CPU` 的硬件来由。每个目标核上，同一 SGI 号还可以有**不同**的优先级字节。
+SGI 的 pending 要用「INTID + 源 CPU + 目标 CPU」才能说清楚：两个核可以同时向第三核发送**同一个** SGI 号，GIC 仍能分别记录；**同一个 CPU 不能**对同一 INTID 叠加两次还没被 ack 的相同源。读 IAR 时会带回源 CPUID（IAR[12:10]，GICv2 常见 3 bit，最多区分 8 个源），EOIR 必须写回去——这就是 trap_info 里保存源 CPU 的硬件来由。每个目标核上，同一 SGI 号还可以有**不同**的优先级字节。
 
 ### 4.2 `init_distributor` 在做什么
 
@@ -303,7 +303,7 @@ inactive  ──到达──►  pending  ──读 IAR──►  active
    [9:0]  InterruptID   （0–1019；1023=spurious）
    [12:10] CPUID        （仅 SGI 有意义：哪个核发来的）
    ```
-   状态从 pending 变成 active（或 active and pending）。本仓库的 `union irq_source` 与 `TRAP_SET_CPU` 就是按这张布局打包的。
+   状态从 pending 变成 active（或 active and pending）。`union irq_source` 是软件载荷（INTID + 源 CPU）；GICv2 驱动在读 IAR / 写 EOIR 时按上表映射。`trap_info` 作为 `u64` 写回，aarch64 局部把 `.id` 写成 INTID+64、`.cpu` 写成源 CPU。
 2. **电平触发**时：设备没把线拉下来，pending 会马上再立起来——ISR 里通常还要处理设备寄存器，不能指望「只读一次 IAR」就让线安静。边沿则一枪一次，除非再来边沿。
 3. 读 IAR 也可能得到 **1020–1022（特殊）** 或 **1023（spurious）**：都不算设备 SPI，**不必写 EOIR**。平台 `arch_irq_spaces_register` 把这段 INTID 挂进 extra irq_space（每核副本、认领但不绑 dest、`IRQ_NO_ATTR`），`irq_notify_isr` 只返回，`trap_handler` 因 attr 不写 EOIR。
 4. ISR 结束写 **GICC_EOIR**：应写回与 IAR **相同**的 INTID（SGI 还要同一 CPUID）。合并 EOI 模式下这一下同时做 priority drop 和 deactivate。
@@ -323,13 +323,13 @@ inactive  ──到达──►  pending  ──读 IAR──►  active
 ```text
 VBAR IRQ → get_curr_el_trap_info
   source = gic.read_irq_num()          // 读 IAR
-  tf->trap_info = TRAP_SET_CPU(intid + 64, CPUID)
+  局部 union：.id = intid + 64，.cpu = CPUID，写回 tf->trap_info
 → trap_handler → ISR
 → NEED_EOI → arch_local_eoi
-  从 TRAP_ID / TRAP_GET_CPU 还原 irq_source → gic.eoi  // 写 EOIR
+  source.value = trap_info；.id 改回 INTID → gic.eoi  // 写 EOIR
 ```
 
-IRQ 路径用 `TRAP_SET_CPU` 把 **INTID(+64)** 与 **IAR.CPUID** 一并写入 `trap_info`（`AARCH64_TRAP_CPU_*` 与 IAR 同布局）；`arch_local_eoi` 再还原后写 EOIR，满足 SGI 对源 CPU ID 的要求。
+`tf->trap_info` 对外是 `u64`。aarch64 在 `get_curr_el_trap_info` / `arch_local_eoi` 里赋给局部 `union irq_source`，再读写 `.id` / `.cpu`。GIC ack 的 `.id` 是 INTID，trap 侧写回的 id 是 INTID+64。`arch_local_eoi` 收这个 `u64`，写入 `source.value` 后改 `.id` 再交给 `gic.eoi`。GICv2 驱动读写 IAR/EOIR 时映射硬件的 10+3。原来的 EL 留在 `tf->SPSR`。
 
 ### 5.3 `init_cpu_interface` 在做什么
 
@@ -440,7 +440,7 @@ x86 是先配控制器再 `sti`；aarch64 **先开 IRQ 再配 GICC**——启动
 外设/PPI/SGI 到达 GIC → 目标 CPU 的 IRQ 线拉高
   → VBAR IRQ 入口（DAIF.I 已屏蔽）
   → 读 GICC_IAR → INTID[+CPUID]
-  → trap_info = TRAP_SET_CPU(INTID+64, CPUID)   // SGI EOI 需要 CPUID
+  → 局部 union：.id = INTID+64，.cpu = CPUID，写回 tf->trap_info   // SGI EOI 需要 CPUID
   → trap_handler → ISR
   → 若 attr 含 NEED_EOI：arch_local_eoi → 还原后写 GICC_EOIR
   → 用户来源则 schedule → eret
@@ -517,7 +517,7 @@ bool gic.intid_is_pending(u32 intid);
 | `disable_spi` | mask SPI（写 ICENABLER + isb；反向的 unmask 写 ISENABLER **不带** isb——掩码有屏障、解除没有，两处不对称是现状）。 |
 | `set_priority` | 写 INTID 优先级（数值越小越高）；与 enable 正交。读-改-写只动本条的 8 位字段，但**无锁**：同字 4 条并发修改可能互相覆盖（见 §4.1）。 |
 | `send_sgi` | GICv2 写 SGIR；参数仍为 v2 字段（软 IPI 用 SGI **0**，见 `06-02-软IPI机制.md`）。 |
-| `read_irq_num` / `eoi` | IAR / EOIR。 |
+| `read_irq_num` / `eoi` | 软件 `union irq_source`（INTID + 源 CPU）。GICv2 驱动负责与 IAR/EOIR 的 10+3 互转。 |
 | `intid_is_pending` | 供 `arch_irq_local_pending`：mask 后是否仍可能进 handler。GICv2：Active；仍 enable 时才看 Pending（已 mask 的 ISPENDR 不空转）。见 `05-02-IRQ向量分配与处理.md` §1.7。 |
 | `nr_spi` | 返回 `init_distributor` 按 **TYPER** 算出的 SPI 数（上限 `GIC_NR_SPI_DEFAULT`）；SPI space 按此长度申请。须在 `init_distributor` 之后调用。 |
 
@@ -546,7 +546,7 @@ bool gic.intid_is_pending(u32 intid);
 
 - GICv3 / ITS / MSI 无（DT 能认出 `arm,gic-v3` 并失败返回）。将来 aarch64 的 MSI 要走 ITS → LPI（又一段独立的 INTID 区间），届时「先 mask、再排空本地 pending 才 free」的规则同样适用（见 `trap.h` migrate 保护注释与 `05-02-IRQ向量分配与处理.md`）。
 - 开中断早于 CPU IF（当前窗口内无中断源，属侥幸而非设计，见 §8.2）。
-- ~~旧掩码装不下共享外设表外编号上界~~ — **已修复**（2026-10-05）：`trap_info` 里编号扩到 11 位（最大 2047），CPU 号字段上移。硬件侧 `irq_source` 布局不变。
+- LPI / ESPI 的 space 仍等 GICv3 驱动。GICv2 最多 8 个 CPU interface。
 - Timer INTID：**不**写死；`arch_get_timer_irq_num` 读 DTB ns-phys（virt 上常为 30）。
 - SPI 默认全 mask；priority 已改为读-改-写（写 0 有效），但同字 4 条共用、无锁，跨核并发修改会互相覆盖（见 §4.1 / §9.3）。
 - Group0 / Group1 命名在无 Security 时退化。
@@ -556,6 +556,17 @@ bool gic.intid_is_pending(u32 intid);
 
 ## 13. 变更记录
 
+- 2027-01-01：软件载荷改回 `union irq_source`，定义在 `gic.h`。布局仍是 `.value` + `.id` / `.cpu`。`trap_def.h` 不再放这个 C 类型。
+- 2027-01-01：`union id_cpu` 放进 `include/arch/aarch64/trap/trap_def.h`。`gic.h` 包含该头。
+- 2027-01-01：`trap_frame.trap_info` 保持 `u64`。aarch64 在函数局部用该 union 拆这个字；`arch_local_eoi` 同样写入 `.value` 后改 `.id` 再 `gic.eoi`。正文里不再写成 `trap_info.id` / `trap_info.cpu`。
+- 2027-01-01：`trap_info` 与 GIC ack 共用这一套 id+cpu 布局。去掉 `union irq_source`。
+- 2027-01-01：`trap_info` 与 `irq_source` 改为 `value` + `u32`/`u32` overlay。去掉 `TRAP_SET_CPU` 与 width/mask 宏。
+- 2027-01-01：去掉 `trap_info` 的 SRC_EL。trap id `[31:0]`，CPU `[63:32]`。`irq_source` 跟 32 位 id 与 32 位 CPU。原来的 EL 读 `tf->SPSR`。
+- 2027-01-01：`trap_info` 改为 trap id `[27:0]`、SRC_EL `[31:28]`、CPU `[63:32]`。`irq_source` 跟 28 位 id 与 32 位 CPU，仍无 EL 字段。
+- 2027-01-01：`AARCH64_TRAP_ID_WIDTH` 改为 32。trap id `[31:0]`，CPU `[47:32]`，SRC_EL 仍 `[59:56]`。
+- 2027-01-01：`union irq_source` 的 `irq_id` / `cpu_id` 改用 `AARCH64_TRAP_ID_WIDTH` / `AARCH64_TRAP_CPU_WIDTH`。`irq_id` 仍存 INTID。
+- 2027-01-01：`trap_info` CPU 扩到 16 位；`union irq_source` 改为软件 INTID + CPU，GICv2 驱动映射 IAR/EOIR 的 10+3。此前同日掩码改由 width 宏推出。
+- 2026-12-31：`trap_info` trap id 扩到 25 位，CPUID 上移到 `[27:25]`，覆盖 GICv3 IAR 24 位 INTID 加 64 偏移。`irq_source` 仍保持 GICv2 布局。
 - 2026-12-27：设备 SPI 改为 `device_request_irq` / `irq_notify_isr`；GIC extra 改为认领但不绑 dest，不再写空 ISR。
 - 2026-12-14：§6.3 `gic_probe` 发现改 `device_find_matching`（不再 `dtb_node_find_by_compatible`）。
 - 2026-12-13：§5.5 表后字面量 `\1\n---\n\n\2` 恢复为分隔线与 `## 6. 数据结构与不变量（软件侧）`。

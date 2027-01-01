@@ -93,20 +93,20 @@ static void gicd_v2_send_sgi(u32 irq_num, u32 target_mode, u32 target_list_bit)
 
 static void gicc_v2_eoi(union irq_source source)
 {
-        /*
-            here we should clear the EOI mode and then just use GICC_EOIR reg
-            without the GICC_DIR reg
-        */
-        gicc_v2->GICC_EOIR = (u32)source.irq_source_value;
+        u32 eoir = (source.id & GIC_V2_GICC_EOIR_INT_ID_MASK)
+                   | ((source.cpu << GIC_V2_GICC_EOIR_CPU_ID_SHIFT)
+                      & GIC_V2_GICC_EOIR_CPU_ID_MASK);
+
+        gicc_v2->GICC_EOIR = eoir;
         isb();
 }
 
 static union irq_source gicc_v2_read_irq(void)
 {
-        /*read the GICC_IAR reg*/
-        union irq_source source = {
-                .irq_source_value = gicc_v2->GICC_IAR,
-        };
+        u32 iar = gicc_v2->GICC_IAR;
+        union irq_source source = {.id = iar & GIC_V2_GICC_IAR_INT_ID_MASK,
+                                   .cpu = (iar & GIC_V2_GICC_IAR_CPU_ID_MASK)
+                                          >> GIC_V2_GICC_IAR_CPU_ID_SHIFT};
         isb();
         return source;
 }

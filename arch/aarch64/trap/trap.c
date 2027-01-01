@@ -1,5 +1,7 @@
 #include <rendezvos/trap/trap.h>
 #include <arch/aarch64/sys_ctrl.h>
+#include <arch/aarch64/sys_ctrl_def.h>
+#include <arch/aarch64/sync/barrier.h>
 #include <arch/aarch64/gic/gic.h>
 #include <modules/log/log.h>
 #include <arch/aarch64/power_ctrl.h>
@@ -15,7 +17,12 @@ void arch_init_interrupt(void)
 void arch_unknown_trap_handler(struct trap_frame *tf)
 {
         /*print the trap frames*/
-        pr_info("arch unknown trap handler trap info 0x%lx\n", tf->trap_info);
+        union irq_source info;
+
+        info.value = tf->trap_info;
+        pr_info("arch unknown trap handler trap id 0x%x cpu 0x%x\n",
+                info.id,
+                info.cpu);
         pr_info("x0\t:\t0x%lx\n", tf->REGS[0]);
         pr_info("x1\t:\t0x%lx\n", tf->REGS[1]);
         pr_info("x2\t:\t0x%lx\n", tf->REGS[2]);
@@ -64,11 +71,10 @@ void arch_unknown_trap_handler(struct trap_frame *tf)
 }
 void arch_local_eoi(u64 trap_info)
 {
-        union irq_source source = {0};
+        union irq_source source = {.value = trap_info};
 
         /* GICC EOI for local and SPI; chip->eoi is unused on GICv2 SPI. */
-        source.irq_id = AARCH64_TRAP_ID_TO_IRQ(TRAP_ID(trap_info));
-        source.cpu_id = TRAP_GET_CPU(trap_info);
+        source.id = (u32)AARCH64_TRAP_ID_TO_IRQ(source.id);
         gic.eoi(source);
 }
 
@@ -79,30 +85,35 @@ bool arch_irq_local_pending(local_irq_id_t local_irq_id)
 
 void get_curr_el_trap_info(struct trap_frame *tf)
 {
-        switch (tf->trap_info) {
+        union irq_source info = {.value = tf->trap_info};
+
+        u32 kind = info.id;
+        info.value = 0;
+        switch (kind) {
         case TRAP_TYPE_SYNC:
-                tf->trap_info = AARCH64_ESR_GET_EC(tf->ESR);
+                info.id = (u32)AARCH64_ESR_GET_EC(tf->ESR);
                 break;
         case TRAP_TYPE_IRQ: {
                 union irq_source source = gic.read_irq_num();
-                /* trap id = INTID+64; [12:10] = IAR CPUID (for SGI EOI). */
-                tf->trap_info = AARCH64_IRQ_TO_TRAP_ID(source.irq_id);
-                tf->trap_info = TRAP_SET_CPU(tf->trap_info, source.cpu_id);
+                /* trap id = INTID+64; source CPU rides in the high half. */
+                info.id = (u32)AARCH64_IRQ_TO_TRAP_ID(source.id);
+                info.cpu = source.cpu;
                 break;
         }
         case TRAP_TYPE_FIQ:
+                info.id = AARCH64_TRAP_ID_FIQ;
                 break;
         default:
                 break;
         }
-        tf->trap_info |= AARCH64_TRAP_SRC_EL_1 << AARCH64_TRAP_SRC_EL_SHIFT;
+        tf->trap_info = info.value;
 };
 
 /*
- * Mapping: aarch64 EC (Exception Class) -> trap_class
+ * Mapping: aarch64 EC (Exception Class) -> trap_class + IRQ inherit.
  *
  * EC is in ESR[31:26], range 0x00-0x3F (6 bits).
- * This function maps EC values ONLY - not DFSC/IFSC (which are in ISS[5:0]).
+ * This table maps EC values ONLY - not DFSC/IFSC (which are in ISS[5:0]).
  *
  * DFSC/IFSC parsing is done separately in arch_populate_trap_info().
  *
@@ -113,156 +124,133 @@ void get_curr_el_trap_info(struct trap_frame *tf)
  *
  * EC Value Verification Table:
  *
- * | EC  | Name                          | Source          | trap_class |
- * Verified |
- * |-----|-------------------------------|-----------------|----------------------|----------|
- * | 0x00| Unknown reason                | ARM ARM         | UNKNOWN | ✅ | |
- * 0x01| Trapped WFI/WFE               | ARM ARM         | UNKNOWN | ✅       |
- * | 0x02| Reserved/undefined EC          | ARM ARM         | ILLEGAL_INSTR | ✅
- * | | 0x03| Trapped CP15 MRC/MCR         | ARM ARM         | ILLEGAL_INSTR | ✅
- * | | 0x04| Trapped CP15 MRRC/MCRR       | ARM ARM         | ILLEGAL_INSTR | ✅
- * | | 0x05| Trapped CP14 MRC/MCR         | ARM ARM         | ILLEGAL_INSTR | ✅
- * | | 0x06| Trapped other instructions   | ARM ARM         | ILLEGAL_INSTR | ✅
- * | | 0x07| FP access trap                | ARM ARM         | FP_FAULT | ✅ |
- * | 0x08| FP exception                  | ARM ARM         | FP_FAULT | ✅ | |
- * 0x09| (not an EC value)            | -               | -                    |
- * ❌       | | 0x0a| (not an EC value)            | -               | - | ❌ |
- * | 0x0b| (not an EC value)            | -               | - | ❌       | |
- * 0x0c| (not an EC value)            | -               | -                    |
- * ❌       | | 0x0d| Alignment fault               | ARM ARM         |
- * ALIGNMENT            | ✅       | | 0x0e| Illegal execution state       | ARM
- * ARM         | ILLEGAL_INSTR        | ✅       | | 0x0f| SError from lower EL
- * | ARM ARM         | ASYNC_ABORT          | ✅       | | 0x10| (not an EC
- * value)            | -               | -                    | ❌       | |
- * 0x11| Tag check fault (MTE)        | ARM ARM         | SECURITY             |
- * ✅       | | 0x15| SVC from lower EL            | ARM ARM         | SYSCALL
- * | ✅       | | 0x18| Trapped MSR/MRS (AArch64) | ARM ARM         |
- * ILLEGAL_INSTR | ✅       | | 0x20| Instruction abort (lower EL) | ARM ARM |
- * PAGE_FAULT           | ✅       | | 0x21| Instruction abort (same EL)  | ARM
- * ARM         | PAGE_FAULT           | ✅       | | 0x22| PC alignment fault |
- * ARM ARM         | ALIGNMENT            | ✅       | | 0x24| Data abort (lower
- * EL)        | ARM ARM         | PAGE_FAULT           | ✅       | | 0x25| Data
- * abort (same EL)        | ARM ARM         | PAGE_FAULT           | ✅       |
- * | 0x26| SP alignment fault           | ARM ARM         | ALIGNMENT | ✅ | |
- * 0x2c| FP exception (AArch32)      | ARM ARM         | FP_FAULT             |
- * ✅       | | 0x2f| SError interrupt            | ARM ARM         |
- * ASYNC_ABORT          | ✅       | | 0x30| Breakpoint (lower EL)       | ARM
- * ARM         | BREAKPOINT           | ✅       | | 0x31| Breakpoint (same EL)
- * | ARM ARM         | BREAKPOINT           | ✅       | | 0x32| Software step
- * | ARM ARM         | DEBUG                | ✅       | | 0x33| Watchpoint |
- * ARM ARM         | DEBUG                | ✅       | | 0x34| Vector catch |
- * ARM ARM         | DEBUG                | ✅       | | 0x35| Other debug
- * exceptions       | ARM ARM         | DEBUG                | ✅       | |
- * 0x3c| Software step (BKPT)        | ARM ARM         | BREAKPOINT           |
- * ✅       |
+ * | EC   | Name                          | trap_class     |
+ * |------|-------------------------------|----------------|
+ * | 0x00 | Unknown reason                | UNKNOWN        |
+ * | 0x01 | Trapped WFI/WFE               | UNKNOWN        |
+ * | 0x02 | Reserved/undefined EC         | ILLEGAL_INSTR  |
+ * | 0x03 | Trapped CP15 MRC/MCR          | ILLEGAL_INSTR  |
+ * | 0x04 | Trapped CP15 MRRC/MCRR        | ILLEGAL_INSTR  |
+ * | 0x05 | Trapped CP14 MRC/MCR          | ILLEGAL_INSTR  |
+ * | 0x06 | Trapped other instructions    | ILLEGAL_INSTR  |
+ * | 0x07 | FP access trap                | FP_FAULT       |
+ * | 0x08 | FP exception                  | FP_FAULT       |
+ * | 0x09 | not an EC value               | UNKNOWN        |
+ * | 0x0a | not an EC value               | UNKNOWN        |
+ * | 0x0b | not an EC value               | UNKNOWN        |
+ * | 0x0c | not an EC value               | UNKNOWN        |
+ * | 0x0d | Alignment fault               | ALIGNMENT      |
+ * | 0x0e | Illegal execution state       | ILLEGAL_INSTR  |
+ * | 0x0f | SError from lower EL          | ASYNC_ABORT    |
+ * | 0x10 | not an EC value               | UNKNOWN        |
+ * | 0x11 | Tag check fault (MTE)         | SECURITY       |
+ * | 0x15 | SVC from lower EL             | SYSCALL        |
+ * | 0x18 | Trapped MSR/MRS (AArch64)     | ILLEGAL_INSTR  |
+ * | 0x20 | Instruction abort (lower EL)  | PAGE_FAULT     |
+ * | 0x21 | Instruction abort (same EL)   | PAGE_FAULT     |
+ * | 0x22 | PC alignment fault            | ALIGNMENT      |
+ * | 0x24 | Data abort (lower EL)         | PAGE_FAULT     |
+ * | 0x25 | Data abort (same EL)          | PAGE_FAULT     |
+ * | 0x26 | SP alignment fault            | ALIGNMENT      |
+ * | 0x2c | FP exception (AArch32)        | FP_FAULT       |
+ * | 0x2f | SError interrupt              | ASYNC_ABORT    |
+ * | 0x30 | Breakpoint (lower EL)         | BREAKPOINT     |
+ * | 0x31 | Breakpoint (same EL)          | BREAKPOINT     |
+ * | 0x32 | Software step                 | DEBUG          |
+ * | 0x33 | Watchpoint                    | DEBUG          |
+ * | 0x34 | Vector catch                  | DEBUG          |
+ * | 0x35 | Other debug exceptions        | DEBUG          |
+ * | 0x3c | BKPT from AArch32             | BREAKPOINT     |
  *
- * Note: 0x09, 0x0a, 0x0b, 0x0c are DFSC/IFSC codes, NOT EC values.
+ * 0x09-0x0c and 0x10 are DFSC/IFSC or reserved, not EC values.
+ * Unlisted EC stays UNKNOWN and still inherits. SError (0x0f / 0x2f) arrives
+ * on the SYNC vector but is asynchronous, so inherit_irq_state is false.
+ * EC 0x15 is EL0 SVC. EC 0x18 is trapped MSR/MRS, not a same-EL SVC.
  */
-static enum trap_class aarch64_ec_to_trap_class(u64 ec)
+const struct arch_trap_desc aarch64_ec_map[AARCH64_IRQ_OFFSET] = {
+        [0x00] = {TRAP_CLASS_UNKNOWN, true}, /* Unknown reason */
+        [0x01] = {TRAP_CLASS_UNKNOWN, true}, /* Trapped WFI/WFE */
+        [0x02] = {TRAP_CLASS_ILLEGAL_INSTR, true}, /* Reserved/undefined EC */
+        [0x03] = {TRAP_CLASS_ILLEGAL_INSTR, true}, /* Trapped CP15 MRC/MCR */
+        [0x04] = {TRAP_CLASS_ILLEGAL_INSTR, true}, /* Trapped CP15 MRRC/MCRR */
+        [0x05] = {TRAP_CLASS_ILLEGAL_INSTR, true}, /* Trapped CP14 MRC/MCR */
+        [0x06] = {TRAP_CLASS_ILLEGAL_INSTR, true}, /* Trapped other instructions
+                                                    */
+        [0x07] = {TRAP_CLASS_FP_FAULT, true}, /* FP access trap */
+        [0x08] = {TRAP_CLASS_FP_FAULT, true}, /* FP exception */
+        [0x09] = {TRAP_CLASS_UNKNOWN, true},
+        [0x0a] = {TRAP_CLASS_UNKNOWN, true},
+        [0x0b] = {TRAP_CLASS_UNKNOWN, true},
+        [0x0c] = {TRAP_CLASS_UNKNOWN, true},
+        [0x0d] = {TRAP_CLASS_ALIGNMENT, true}, /* Alignment fault */
+        [0x0e] = {TRAP_CLASS_ILLEGAL_INSTR, true}, /* Illegal execution state */
+        [0x0f] = {TRAP_CLASS_ASYNC_ABORT, false}, /* SError from lower EL */
+        [0x10] = {TRAP_CLASS_UNKNOWN, true},
+        [0x11] = {TRAP_CLASS_SECURITY, true}, /* Tag check fault (MTE) */
+        [0x12] = {TRAP_CLASS_UNKNOWN, true},
+        [0x13] = {TRAP_CLASS_UNKNOWN, true},
+        [0x14] = {TRAP_CLASS_UNKNOWN, true},
+        [0x15] = {TRAP_CLASS_SYSCALL, true}, /* SVC from lower EL */
+        [0x16] = {TRAP_CLASS_UNKNOWN, true},
+        [0x17] = {TRAP_CLASS_UNKNOWN, true},
+        [0x18] = {TRAP_CLASS_ILLEGAL_INSTR, true}, /* Trapped MSR/MRS */
+        [0x19] = {TRAP_CLASS_UNKNOWN, true},
+        [0x1a] = {TRAP_CLASS_UNKNOWN, true},
+        [0x1b] = {TRAP_CLASS_UNKNOWN, true},
+        [0x1c] = {TRAP_CLASS_UNKNOWN, true},
+        [0x1d] = {TRAP_CLASS_UNKNOWN, true},
+        [0x1e] = {TRAP_CLASS_UNKNOWN, true},
+        [0x1f] = {TRAP_CLASS_UNKNOWN, true},
+        [0x20] = {TRAP_CLASS_PAGE_FAULT, true}, /* Instruction abort lower EL */
+        [0x21] = {TRAP_CLASS_PAGE_FAULT, true}, /* Instruction abort same EL */
+        [0x22] = {TRAP_CLASS_ALIGNMENT, true}, /* PC alignment fault */
+        [0x23] = {TRAP_CLASS_UNKNOWN, true},
+        [0x24] = {TRAP_CLASS_PAGE_FAULT, true}, /* Data abort lower EL */
+        [0x25] = {TRAP_CLASS_PAGE_FAULT, true}, /* Data abort same EL */
+        [0x26] = {TRAP_CLASS_ALIGNMENT, true}, /* SP alignment fault */
+        [0x27] = {TRAP_CLASS_UNKNOWN, true},
+        [0x28] = {TRAP_CLASS_UNKNOWN, true},
+        [0x29] = {TRAP_CLASS_UNKNOWN, true},
+        [0x2a] = {TRAP_CLASS_UNKNOWN, true},
+        [0x2b] = {TRAP_CLASS_UNKNOWN, true},
+        [0x2c] = {TRAP_CLASS_FP_FAULT, true}, /* FP exception (AArch32) */
+        [0x2d] = {TRAP_CLASS_UNKNOWN, true},
+        [0x2e] = {TRAP_CLASS_UNKNOWN, true},
+        [0x2f] = {TRAP_CLASS_ASYNC_ABORT, false}, /* SError interrupt */
+        [0x30] = {TRAP_CLASS_BREAKPOINT, true}, /* Breakpoint lower EL */
+        [0x31] = {TRAP_CLASS_BREAKPOINT, true}, /* Breakpoint same EL */
+        [0x32] = {TRAP_CLASS_DEBUG, true}, /* Software step */
+        [0x33] = {TRAP_CLASS_DEBUG, true}, /* Watchpoint */
+        [0x34] = {TRAP_CLASS_DEBUG, true}, /* Vector catch */
+        [0x35] = {TRAP_CLASS_DEBUG, true}, /* Other debug exceptions */
+        [0x36] = {TRAP_CLASS_UNKNOWN, true},
+        [0x37] = {TRAP_CLASS_UNKNOWN, true},
+        [0x38] = {TRAP_CLASS_UNKNOWN, true},
+        [0x39] = {TRAP_CLASS_UNKNOWN, true},
+        [0x3a] = {TRAP_CLASS_UNKNOWN, true},
+        [0x3b] = {TRAP_CLASS_UNKNOWN, true},
+        [0x3c] = {TRAP_CLASS_BREAKPOINT, true}, /* BKPT from AArch32 */
+        [0x3d] = {TRAP_CLASS_UNKNOWN, true},
+        [0x3e] = {TRAP_CLASS_UNKNOWN, true},
+        [0x3f] = {TRAP_CLASS_UNKNOWN, true},
+};
+
+u64 arch_trap_inherit_irq(struct trap_frame *tf)
 {
-        switch (ec) {
-        /* Uncategorized and reason-specific exceptions */
-        case 0x00:
-                return TRAP_CLASS_UNKNOWN; /* Unknown reason */
-        case 0x01:
-                return TRAP_CLASS_UNKNOWN; /* Trapped WFI/WFE */
+        u64 flags = arch_irq_local_save();
+        u64 new_flags;
 
-        /* Trapped instruction execution */
-        case 0x02:
-                return TRAP_CLASS_ILLEGAL_INSTR; /* Reserved/undefined EC
-                                                  * (per ARM ARM D13.2.1;
-                                                  *  MRS/MSR trap is EC 0x18) */
-        case 0x03:
-                return TRAP_CLASS_ILLEGAL_INSTR; /* Trapped CP15 MRC/MCR */
-        case 0x04:
-                return TRAP_CLASS_ILLEGAL_INSTR; /* Trapped CP15 MRRC/MCRR */
-        case 0x05:
-                return TRAP_CLASS_ILLEGAL_INSTR; /* Trapped CP14 MRC/MCR */
-        case 0x06:
-                return TRAP_CLASS_ILLEGAL_INSTR; /* Trapped other instructions
-                                                  */
-
-        /* Floating-point and Advanced SIMD exceptions */
-        case 0x07:
-                return TRAP_CLASS_FP_FAULT; /* FP access trap */
-        case 0x08:
-                return TRAP_CLASS_FP_FAULT; /* FP exception */
-        case 0x2c:
-                return TRAP_CLASS_FP_FAULT; /* FP exception (AArch32) */
-
-        /* Memory access faults */
-        case 0x0d:
-                return TRAP_CLASS_ALIGNMENT; /* Alignment fault */
-        case 0x0e:
-                return TRAP_CLASS_ILLEGAL_INSTR; /* Illegal execution state */
-        case 0x11:
-                return TRAP_CLASS_SECURITY; /* Tag check fault (MTE) */
-
-        /* Instruction aborts (page faults) */
-        case 0x20:
-                return TRAP_CLASS_PAGE_FAULT; /* Instruction abort from lower EL
-                                               */
-        case 0x21:
-                return TRAP_CLASS_PAGE_FAULT; /* Instruction abort from same EL
-                                               */
-        case 0x22:
-                return TRAP_CLASS_ALIGNMENT; /* PC alignment fault */
-
-        /* Data aborts (page faults) */
-        case 0x24:
-                return TRAP_CLASS_PAGE_FAULT; /* Data abort from lower EL */
-        case 0x25:
-                return TRAP_CLASS_PAGE_FAULT; /* Data abort from same EL */
-        case 0x26:
-                return TRAP_CLASS_ALIGNMENT; /* SP alignment fault */
-
-        /* System-related exceptions */
-        case 0x15:
-                return TRAP_CLASS_SYSCALL; /* SVC from lower EL (AArch64) -
-                                              user->kernel syscall */
-        case 0x18:
-                return TRAP_CLASS_ILLEGAL_INSTR; /* Trapped MSR/MRS system
-                                                  * register access (AArch64)
-                                                  * — per ARM ARM D13.2.1 /
-                                                  *  Linux ESR_ELx_EC_SYS64.
-                                                  *  Note: there is no
-                                                  *  "same-EL SVC" EC; SVC is
-                                                  *  always 0x15. */
-        /*
-         * Note: EC 0x15 is the normal syscall path (SVC from EL0 to EL1).
-         * EC 0x18 (Trapped MSR/MRS) is mapped to ILLEGAL_INSTR above — it is
-         * not a syscall; there is no "same-EL SVC" EC in the ARM ARM.
-         */
-
-        /* Debug exceptions */
-        case 0x30:
-                return TRAP_CLASS_BREAKPOINT; /* Software breakpoint from lower
-                                                 EL */
-        case 0x31:
-                return TRAP_CLASS_BREAKPOINT; /* Software breakpoint from same
-                                                 EL */
-        case 0x32:
-                return TRAP_CLASS_DEBUG; /* Software step */
-        case 0x33:
-                return TRAP_CLASS_DEBUG; /* Watchpoint */
-        case 0x34:
-                return TRAP_CLASS_DEBUG; /* Vector catch */
-        case 0x35:
-                return TRAP_CLASS_DEBUG; /* Other debug exceptions */
-        case 0x3c:
-                return TRAP_CLASS_BREAKPOINT; /* Software step (BKPT from
-                                                 AArch32) */
-
-        /* Asynchronous errors */
-        case 0x0f:
-                return TRAP_CLASS_ASYNC_ABORT; /* SError from lower EL */
-        case 0x2f:
-                return TRAP_CLASS_ASYNC_ABORT; /* SError interrupt */
-
-        /* Uncategorized/Reserved EC values */
-        default:
-                return TRAP_CLASS_UNKNOWN;
-        }
+        if (!tf)
+                return flags;
+        u64 trap_id = TRAP_ID(tf->trap_info);
+        if (trap_id >= AARCH64_IRQ_OFFSET
+            || !aarch64_ec_map[trap_id].inherit_irq_state)
+                return flags;
+        mrs("DAIF", new_flags);
+        new_flags = (new_flags & ~PSTATE_DAIF_I) | (tf->SPSR & PSTATE_DAIF_I);
+        msr("DAIF", new_flags);
+        isb();
+        return flags;
 }
 
 /* Fixed trap handlers indexed by trap_class */
@@ -306,7 +294,10 @@ void arch_populate_trap_info(struct trap_frame *tf,
         info->esr_fields.isv = (tf->ESR >> 24) & 0x1;
 
         /* Map to trap_class */
-        info->trap_class = aarch64_ec_to_trap_class(ec);
+        if (ec < AARCH64_IRQ_OFFSET)
+                info->trap_class = aarch64_ec_map[ec].class;
+        else
+                info->trap_class = TRAP_CLASS_UNKNOWN;
 
         /* Fill detailed information based on trap_class */
         switch (info->trap_class) {
@@ -420,7 +411,7 @@ void arch_register_fixed_trap(enum trap_class trap_class,
 
         /* Reverse mapping: install on every CPU's local slot for that EC. */
         for (u64 ec = 0; ec < AARCH64_IRQ_OFFSET; ec++) {
-                if (aarch64_ec_to_trap_class(ec) != trap_class)
+                if (aarch64_ec_map[ec].class != trap_class)
                         continue;
                 for (cpu_id_t cpu_id = 0;
                      cpu_id < (cpu_id_t)RENDEZVOS_MAX_CPU_NUMBER;
