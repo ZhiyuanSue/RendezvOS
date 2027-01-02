@@ -366,10 +366,10 @@ error_t map(VSpace *vs, ppn_t ppn, vpn_t vpn, int level, ENTRY_FLAGS_t eflags,
                 for it might memset to clean it
                 so actually all the code need to be locked
         */
-        union L0_entry L0_E =
-                ((union L0_entry *)(handler->map_vaddr[0]))[L0_INDEX(v)];
-        entry_flags = arch_encode_flags(0, (ARCH_PFLAGS_t)L0_E.entry);
-        next_level_paddr = L0_entry_addr(L0_E);
+        union L0_entry *L0_E =
+                &((union L0_entry *)(handler->map_vaddr[0]))[L0_INDEX(v)];
+        entry_flags = arch_encode_flags(0, (ARCH_PFLAGS_t)L0_E->entry);
+        next_level_paddr = L0_entry_addr((*L0_E));
         if (!(entry_flags & PAGE_ENTRY_VALID)) {
                 /*
                    no next level page, need alloc one
@@ -405,10 +405,10 @@ error_t map(VSpace *vs, ppn_t ppn, vpn_t vpn, int level, ENTRY_FLAGS_t eflags,
         }
         /*=== === === L1 table === === ===*/
         /*use map util table to change the L1 table*/
-        union L1_entry L1_E =
-                ((union L1_entry *)(handler->map_vaddr[1]))[L1_INDEX(v)];
-        entry_flags = arch_encode_flags(1, (ARCH_PFLAGS_t)L1_E.entry);
-        next_level_paddr = L1_entry_addr(L1_E);
+        union L1_entry *L1_E =
+                &((union L1_entry *)(handler->map_vaddr[1]))[L1_INDEX(v)];
+        entry_flags = arch_encode_flags(1, (ARCH_PFLAGS_t)L1_E->entry);
+        next_level_paddr = L1_entry_addr((*L1_E));
         if (!(entry_flags & PAGE_ENTRY_VALID)) {
                 /*no next level page, need alloc one*/
                 if (invalid_ppn(handler->ppn_cache[2])) {
@@ -442,10 +442,10 @@ error_t map(VSpace *vs, ppn_t ppn, vpn_t vpn, int level, ENTRY_FLAGS_t eflags,
                         goto map_unlock;
                 }
                 flags = arch_decode_flags(2, PAGE_ENTRY_HUGE | eflags);
-                union L2_entry L2_E = ((
-                        union L2_entry *)(handler->map_vaddr[2]))[L2_INDEX(v)];
-                entry_flags = arch_encode_flags(2, (ARCH_PFLAGS_t)L2_E.entry);
-                next_level_paddr = L2_entry_addr(L2_E);
+                union L2_entry *L2_E = &(
+                        (union L2_entry *)(handler->map_vaddr[2]))[L2_INDEX(v)];
+                entry_flags = arch_encode_flags(2, (ARCH_PFLAGS_t)L2_E->entry);
+                next_level_paddr = L2_entry_addr((*L2_E));
                 if (!(entry_flags & PAGE_ENTRY_VALID)) {
                         /*we must let the ppn and vpn all 2M aligned*/
                         if ((vpn & mask_9_bit) || (ppn & mask_9_bit)) {
@@ -587,10 +587,10 @@ error_t map(VSpace *vs, ppn_t ppn, vpn_t vpn, int level, ENTRY_FLAGS_t eflags,
                         p, v, (union L2_entry *)(handler->map_vaddr[2]), flags);
                 goto map_succ;
         } else {
-                union L2_entry L2_E = ((
-                        union L2_entry *)(handler->map_vaddr[2]))[L2_INDEX(v)];
-                entry_flags = arch_encode_flags(2, (ARCH_PFLAGS_t)L2_E.entry);
-                next_level_paddr = L2_entry_addr(L2_E);
+                union L2_entry *L2_E = &(
+                        (union L2_entry *)(handler->map_vaddr[2]))[L2_INDEX(v)];
+                entry_flags = arch_encode_flags(2, (ARCH_PFLAGS_t)L2_E->entry);
+                next_level_paddr = L2_entry_addr((*L2_E));
                 if (!(entry_flags & PAGE_ENTRY_VALID)) {
                         /*no next level page, need alloc one*/
                         if (invalid_ppn(handler->ppn_cache[3])) {
@@ -622,10 +622,10 @@ error_t map(VSpace *vs, ppn_t ppn, vpn_t vpn, int level, ENTRY_FLAGS_t eflags,
         }
         util_map(next_level_paddr, handler, 3);
         /*use map util table to change the L3 table*/
-        union L3_entry L3_E =
-                ((union L3_entry *)(handler->map_vaddr[3]))[L3_INDEX(v)];
-        entry_flags = arch_encode_flags(3, (ARCH_PFLAGS_t)L3_E.entry);
-        next_level_paddr = L3_entry_addr(L3_E);
+        union L3_entry *L3_E =
+                &((union L3_entry *)(handler->map_vaddr[3]))[L3_INDEX(v)];
+        entry_flags = arch_encode_flags(3, (ARCH_PFLAGS_t)L3_E->entry);
+        next_level_paddr = L3_entry_addr((*L3_E));
         if (!(entry_flags & PAGE_ENTRY_VALID)) { /*seems more likely*/
                 /*we give the ppn, and no need to alloc another page*/
                 flags = arch_decode_flags(3, eflags);
@@ -691,10 +691,10 @@ ppn_t unmap(VSpace *vs, vpn_t vpn, u64 new_entry_addr,
         vaddr v = VADDR(vpn);
         paddr next_level_paddr = 0;
         ENTRY_FLAGS_t entry_flags = 0;
-        union L0_entry L0_E;
-        union L1_entry L1_E;
-        union L2_entry L2_E;
-        union L3_entry L3_E;
+        union L0_entry *L0_E;
+        union L1_entry *L1_E;
+        union L2_entry *L2_E;
+        union L3_entry *L3_E;
         ppn_t ppn = -E_REND_NOFOUND;
         if (!vs->vspace_root_addr || !vpn) {
                 pr_error("[ ERROR ] unmap input is not right\n");
@@ -710,24 +710,24 @@ ppn_t unmap(VSpace *vs, vpn_t vpn, u64 new_entry_addr,
         }
         /*=== === === L0 table === === ===*/
         util_map(vs->vspace_root_addr, handler, 0);
-        L0_E = ((union L0_entry *)(handler->map_vaddr[0]))[L0_INDEX(v)];
-        entry_flags = arch_encode_flags(0, (ARCH_PFLAGS_t)L0_E.entry);
-        next_level_paddr = L0_entry_addr(L0_E);
+        L0_E = &((union L0_entry *)(handler->map_vaddr[0]))[L0_INDEX(v)];
+        entry_flags = arch_encode_flags(0, (ARCH_PFLAGS_t)L0_E->entry);
+        next_level_paddr = L0_entry_addr((*L0_E));
         if (!(entry_flags & PAGE_ENTRY_VALID)) /*we will not swap out the l0
                                                   page*/
         {
                 pr_error(
                         "[ ERROR ] L0 entry not mapped, entry is 0x%lx, unmap error\n",
-                        L0_E);
+                        L0_E->entry);
                 ppn = -E_RENDEZVOS;
                 goto unmap_fail;
         }
 
         /*=== === === L1 table === === ===*/
         util_map(next_level_paddr, handler, 1);
-        L1_E = ((union L1_entry *)(handler->map_vaddr[1]))[L1_INDEX(v)];
-        entry_flags = arch_encode_flags(1, (ARCH_PFLAGS_t)L1_E.entry);
-        next_level_paddr = L1_entry_addr(L1_E);
+        L1_E = &((union L1_entry *)(handler->map_vaddr[1]))[L1_INDEX(v)];
+        entry_flags = arch_encode_flags(1, (ARCH_PFLAGS_t)L1_E->entry);
+        next_level_paddr = L1_entry_addr((*L1_E));
         if (!(entry_flags & PAGE_ENTRY_VALID)) /*we will
                                                                        not swap
                                                                        out the
@@ -744,14 +744,14 @@ ppn_t unmap(VSpace *vs, vpn_t vpn, u64 new_entry_addr,
 
         /*=== === === L2 table === === ===*/
         util_map(next_level_paddr, handler, 2);
-        L2_E = ((union L2_entry *)(handler->map_vaddr[2]))[L2_INDEX(v)];
-        entry_flags = arch_encode_flags(2, (ARCH_PFLAGS_t)L2_E.entry);
-        next_level_paddr = L2_entry_addr(L2_E);
+        L2_E = &((union L2_entry *)(handler->map_vaddr[2]))[L2_INDEX(v)];
+        entry_flags = arch_encode_flags(2, (ARCH_PFLAGS_t)L2_E->entry);
+        next_level_paddr = L2_entry_addr((*L2_E));
         if (!(entry_flags & PAGE_ENTRY_VALID)) /*we will not swap out the l2
                                                   page*/
         {
                 pr_error("[ ERROR ] L2 entry %lx not mapped, unmap error\n",
-                         L2_E.entry);
+                         L2_E->entry);
                 ppn = -E_RENDEZVOS;
                 goto unmap_fail;
         } else if (is_final_level_pt(2, entry_flags)) {
@@ -759,7 +759,7 @@ ppn_t unmap(VSpace *vs, vpn_t vpn, u64 new_entry_addr,
                 if (vpn & mask_9_bit) {
                         pr_error(
                                 "[ ERROR ] try to unmap a 2M entry %lx %lx %lx %d, but vpn is not 2M  aligned\n",
-                                L2_E.entry,
+                                L2_E->entry,
                                 entry_flags,
                                 v,
                                 per_cpu(cpu_number, handler->cpu_id));
@@ -767,23 +767,20 @@ ppn_t unmap(VSpace *vs, vpn_t vpn, u64 new_entry_addr,
                         goto unmap_fail;
                 }
                 ppn = PPN(next_level_paddr);
-                ((union L2_entry *)(handler->map_vaddr[2]))[L2_INDEX(v)].entry =
-                        0;
-                ((union L2_entry *)(handler->map_vaddr[2]))[L2_INDEX(v)].paddr =
-                        new_entry_addr;
+                L2_E->entry = 0;
+                L2_E->paddr = new_entry_addr;
                 goto unmap_succ;
         }
 
         /*=== === === L3 table === === ===*/
         util_map(next_level_paddr, handler, 3);
-        L3_E = ((union L3_entry *)(handler->map_vaddr[3]))[L3_INDEX(v)];
-        entry_flags = arch_encode_flags(3, (ARCH_PFLAGS_t)L3_E.entry);
-        next_level_paddr = L3_entry_addr(L3_E);
+        L3_E = &((union L3_entry *)(handler->map_vaddr[3]))[L3_INDEX(v)];
+        entry_flags = arch_encode_flags(3, (ARCH_PFLAGS_t)L3_E->entry);
+        next_level_paddr = L3_entry_addr((*L3_E));
         if (entry_flags & PAGE_ENTRY_VALID)
                 ppn = PPN(next_level_paddr);
-        ((union L3_entry *)(handler->map_vaddr[3]))[L3_INDEX(v)].entry = 0;
-        ((union L3_entry *)(handler->map_vaddr[3]))[L3_INDEX(v)].paddr =
-                new_entry_addr;
+        L3_E->entry = 0;
+        L3_E->paddr = new_entry_addr;
 unmap_succ:
         if (v >= KERNEL_VIRT_OFFSET)
                 arch_tlb_invalidate_kernel_page_all_core(v);
@@ -802,10 +799,10 @@ ppn_t have_mapped(VSpace *vs, vpn_t vpn, ENTRY_FLAGS_t *entry_flags_out,
         ppn_t ppn = -E_REND_NOFOUND;
         ENTRY_FLAGS_t entry_flags = 0;
         int entry_level = 0;
-        union L0_entry L0_E;
-        union L1_entry L1_E;
-        union L2_entry L2_E;
-        union L3_entry L3_E;
+        union L0_entry *L0_E;
+        union L1_entry *L1_E;
+        union L2_entry *L2_E;
+        union L3_entry *L3_E;
         irq_reentry_enter();
         if (entry_flags_out)
                 *entry_flags_out = 0;
@@ -826,16 +823,16 @@ ppn_t have_mapped(VSpace *vs, vpn_t vpn, ENTRY_FLAGS_t *entry_flags_out,
         lock_mcs(&vs->vspace_lock, &handler->vspace_lock_node);
         /*=== === === L0 table === === ===*/
         util_map(vs->vspace_root_addr, handler, 0);
-        L0_E = ((union L0_entry *)(handler->map_vaddr[0]))[L0_INDEX(v)];
-        entry_flags = arch_encode_flags(0, (ARCH_PFLAGS_t)L0_E.entry);
+        L0_E = &((union L0_entry *)(handler->map_vaddr[0]))[L0_INDEX(v)];
+        entry_flags = arch_encode_flags(0, (ARCH_PFLAGS_t)L0_E->entry);
         if (!(entry_flags & PAGE_ENTRY_VALID))
                 goto have_mapped_unlock;
-        ppn = (ppn_t)L0_E.paddr;
+        ppn = (ppn_t)L0_E->paddr;
 
         /*=== === === L1 table === === ===*/
         util_map(PADDR(ppn), handler, 1);
-        L1_E = ((union L1_entry *)(handler->map_vaddr[1]))[L1_INDEX(v)];
-        entry_flags = arch_encode_flags(1, (ARCH_PFLAGS_t)L1_E.entry);
+        L1_E = &((union L1_entry *)(handler->map_vaddr[1]))[L1_INDEX(v)];
+        entry_flags = arch_encode_flags(1, (ARCH_PFLAGS_t)L1_E->entry);
         if (!(entry_flags & PAGE_ENTRY_VALID)) {
                 ppn = -E_REND_NOFOUND;
                 goto have_mapped_unlock;
@@ -845,17 +842,17 @@ ppn_t have_mapped(VSpace *vs, vpn_t vpn, ENTRY_FLAGS_t *entry_flags_out,
                 ppn = -E_RENDEZVOS;
                 goto have_mapped_unlock;
         }
-        ppn = (ppn_t)L1_E.paddr;
+        ppn = (ppn_t)L1_E->paddr;
 
         /*=== === === L2 table === === ===*/
         util_map(PADDR(ppn), handler, 2);
-        L2_E = ((union L2_entry *)(handler->map_vaddr[2]))[L2_INDEX(v)];
-        entry_flags = arch_encode_flags(2, (ARCH_PFLAGS_t)L2_E.entry);
+        L2_E = &((union L2_entry *)(handler->map_vaddr[2]))[L2_INDEX(v)];
+        entry_flags = arch_encode_flags(2, (ARCH_PFLAGS_t)L2_E->entry);
         if (!(entry_flags & PAGE_ENTRY_VALID)) {
                 ppn = -E_REND_NOFOUND;
                 goto have_mapped_unlock;
         }
-        ppn = (ppn_t)L2_E.paddr;
+        ppn = (ppn_t)L2_E->paddr;
         if (is_final_level_pt(2, entry_flags)) {
                 entry_level = 2;
                 goto have_mapped_succ;
@@ -863,23 +860,23 @@ ppn_t have_mapped(VSpace *vs, vpn_t vpn, ENTRY_FLAGS_t *entry_flags_out,
 
         /*=== === === L3 table === === ===*/
         util_map(PADDR(ppn), handler, 3);
-        L3_E = ((union L3_entry *)(handler->map_vaddr[3]))[L3_INDEX(v)];
-        entry_flags = arch_encode_flags(3, (ARCH_PFLAGS_t)L3_E.entry);
+        L3_E = &((union L3_entry *)(handler->map_vaddr[3]))[L3_INDEX(v)];
+        entry_flags = arch_encode_flags(3, (ARCH_PFLAGS_t)L3_E->entry);
         if (!(entry_flags & PAGE_ENTRY_VALID)) {
                 /*
                  * when VALID=0 but paddr field is non-zero,
                  * it can store some info, used for some where like swap.
                  */
-                if (L3_entry_addr(L3_E) != 0) {
+                if (L3_entry_addr((*L3_E)) != 0) {
                         /* just return the -paddr , not ppn. */
-                        ppn = -L3_entry_addr(L3_E);
+                        ppn = -L3_entry_addr((*L3_E));
                 } else {
                         ppn = -E_REND_NOFOUND;
                 }
                 goto have_mapped_unlock;
         }
         entry_level = 3;
-        ppn = (ppn_t)L3_E.paddr;
+        ppn = (ppn_t)L3_E->paddr;
 have_mapped_succ:
         if (pin) {
                 /*
