@@ -866,7 +866,16 @@ ppn_t have_mapped(VSpace *vs, vpn_t vpn, ENTRY_FLAGS_t *entry_flags_out,
         L3_E = ((union L3_entry *)(handler->map_vaddr[3]))[L3_INDEX(v)];
         entry_flags = arch_encode_flags(3, (ARCH_PFLAGS_t)L3_E.entry);
         if (!(entry_flags & PAGE_ENTRY_VALID)) {
-                ppn = -E_REND_NOFOUND;
+                /*
+                 * when VALID=0 but paddr field is non-zero,
+                 * it can store some info, used for some where like swap.
+                 */
+                if (L3_entry_addr(L3_E) != 0) {
+                        /* just return the -paddr , not ppn. */
+                        ppn = -L3_entry_addr(L3_E);
+                } else {
+                        ppn = -E_REND_NOFOUND;
+                }
                 goto have_mapped_unlock;
         }
         entry_level = 3;
@@ -1073,7 +1082,7 @@ error_t vspace_free_user_pt(VSpace *vs, struct map_handler *handler)
 
         arch_tlb_invalidate_vspace_page_all_core(
                 vs->asid, 0, &vs->tlb_cpu_mask);
-		error_t res = root_nonempty ? -E_RENDEZVOS : REND_SUCCESS;
+        error_t res = root_nonempty ? -E_RENDEZVOS : REND_SUCCESS;
         irq_reentry_leave();
         return res;
 }

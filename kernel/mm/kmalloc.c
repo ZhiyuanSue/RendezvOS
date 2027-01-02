@@ -56,9 +56,8 @@ static int kmem_radix_kernel_heap_owner_cpu(VSpace* root_vs, vaddr kva)
         ZonePageCursor cur;
         Page* p_ptr = zone_page_cursor_init(&cur, zone, ppn);
         if (p_ptr) {
-                bool singular;
                 pmm_zone_lock(zone);
-                singular = list_only_one_entry(&p_ptr->rmap_list);
+                bool singular = list_only_one_entry(&p_ptr->rmap_list);
                 if (singular) {
                         Radix_node_t* l3_node = container_of(
                                 p_ptr->rmap_list.next, Radix_node_t, rmap_list);

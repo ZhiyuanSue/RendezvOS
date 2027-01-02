@@ -104,8 +104,11 @@ ppn_t unmap(VSpace* vs, vpn_t vpn, u64 new_entry_addr,
  *                         dropping @c vspace_lock. Pair drop with @c pmm_free
  *                         of that ppn. Fails the query if the get fails.
  * @param handler          Per-CPU map handler.
- * @return Mapped @c ppn_t (>=0, including 0); negative (@c invalid_ppn) if
- *         not present or on error.
+ * @return Mapped @c ppn_t (>=0, including 0) if the page is present and valid.
+ *         For L3 entries with VALID=0 but non-zero paddr field (swap mechanism),
+ *         returns the negative of the physical address encoded in the PTE.
+ *         This allows the compatibility layer to distinguish swap info from
+ *         error codes . Other negative values indicate errors (@c invalid_ppn).
  */
 ppn_t have_mapped(VSpace* vs, vpn_t vpn, ENTRY_FLAGS_t* entry_flags_out,
                   int* entry_level_out, bool pin, struct map_handler* handler);
