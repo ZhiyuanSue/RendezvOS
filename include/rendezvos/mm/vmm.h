@@ -221,6 +221,9 @@ ARCH_PFLAGS_t arch_decode_flags(int entry_level, ENTRY_FLAGS_t ENTRY_FLAGS);
 /** @brief Decode arch PTE bits back to portable ENTRY_FLAGS.
  */
 ENTRY_FLAGS_t arch_encode_flags(int entry_level, ARCH_PFLAGS_t ARCH_PFLAGS);
+/** @brief Clear the hardware access bit in a raw PTE.
+ */
+void arch_entry_clear_accessed(ARCH_PFLAGS_t *raw_entry);
 
 /**
  * @brief Per-CPU virtual MM bring-up after @c phy_mm_init / @c enable_percpu.

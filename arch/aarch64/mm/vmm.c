@@ -110,6 +110,8 @@ ENTRY_FLAGS_t arch_encode_flags(int entry_level, ARCH_PFLAGS_t ARCH_PFLAGS)
         if (!(ARCH_PFLAGS & PT_DESC_V))
                 return ENTRY_FLAGS;
         ENTRY_FLAGS = PAGE_ENTRY_READ | PAGE_ENTRY_VALID;
+        if (ARCH_PFLAGS & PT_DESC_ATTR_LOWER_AF)
+                ENTRY_FLAGS = set_mask_u64(ENTRY_FLAGS, PAGE_ENTRY_ACCESSED);
         if ((ARCH_PFLAGS & PT_DESC_ATTR_LOWER_AF)
             && (entry_level == 1 || entry_level == 2))
                 ENTRY_FLAGS = set_mask_u64(ENTRY_FLAGS, PAGE_ENTRY_HUGE);
@@ -133,4 +135,13 @@ ENTRY_FLAGS_t arch_encode_flags(int entry_level, ARCH_PFLAGS_t ARCH_PFLAGS)
             && (ENTRY_FLAGS & PT_DESC_ATTR_LOWER_NG))
                 ENTRY_FLAGS = set_mask_u64(ENTRY_FLAGS, PAGE_ENTRY_GLOBAL);
         return ENTRY_FLAGS;
+}
+void arch_entry_clear_accessed(ARCH_PFLAGS_t *raw_entry)
+{
+        /*
+         * Plain read-modify-write clear of AF: a concurrent hardware AF update
+         * (TCR_EL1.HA) can be lost — the page then looks cold once. Software
+         * updaters are serialized by the caller's vspace_lock.
+         */
+        *raw_entry = clear_mask_u64(*raw_entry, PT_DESC_ATTR_LOWER_AF);
 }

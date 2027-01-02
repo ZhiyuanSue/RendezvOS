@@ -96,7 +96,15 @@ ppn_t unmap(VSpace* vs, vpn_t vpn, u64 new_entry_addr,
  *
  * @param vs               Address space.
  * @param vpn              Virtual page number.
- * @param entry_flags_out  Optional: portable flags of the leaf (may be NULL).
+ * @param entry_flags_out  In-out (may be NULL). On input the value is consumed
+ *                         as a mask of leaf aspects to modify on the final
+ *                         VALID leaf: PAGE_ENTRY_ACCESSED clears the hardware
+ *                         access bit there — used for swap
+ *                         aging. Callers that only want the output must
+ *                         initialize it to 0 (a garbage mask would clear bits
+ *                         nobody asked for). On success it receives the
+ *                         portable flags of the leaf; PAGE_ENTRY_ACCESSED is
+ *                         set when the access bit was set before any clearing.
  * @param entry_level_out  Optional: 2 (huge) or 3 (4K) (may be NULL).
  * @param pin              If true and the leaf is a live mapping, take an
  *                         allocator ownership share via

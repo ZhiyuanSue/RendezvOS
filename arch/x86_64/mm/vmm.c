@@ -134,6 +134,17 @@ ENTRY_FLAGS_t arch_encode_flags(int entry_level, ARCH_PFLAGS_t ARCH_PFLAGS)
             || ((entry_level == 3) && (ARCH_PFLAGS & PTE_G))) {
                 ENTRY_FLAGS = set_mask_u64(ENTRY_FLAGS, PAGE_ENTRY_GLOBAL);
         }
+        if (ARCH_PFLAGS & (PML4E_A | PDPTE_A | PDE_A | PTE_A)) {
+                ENTRY_FLAGS = set_mask_u64(ENTRY_FLAGS, PAGE_ENTRY_ACCESSED);
+        }
 
         return ENTRY_FLAGS;
+}
+void arch_entry_clear_accessed(ARCH_PFLAGS_t *raw_entry)
+{
+        /*for the four level entry ,the  PML4E_A PDPTE_A PDE_A PTE_A are the
+         * same, so it's just a way to tell you we support the four level
+         * entries*/
+        *raw_entry =
+                clear_mask_u64(*raw_entry, PML4E_A | PDPTE_A | PDE_A | PTE_A);
 }

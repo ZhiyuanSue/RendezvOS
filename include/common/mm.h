@@ -51,6 +51,10 @@ enum ENTRY_FLAGS {
          * Must be cleared before arch_decode_flags().
          */
         /*
+         * Hardware-managed access bit.
+         */
+        PAGE_ENTRY_ACCESSED = (1ULL << 60),
+        /*
          * Radix shadow state (software-only): the VA leaf slot exists
          * in the radix metadata tree (insert_range) but no leaf PTE has been
          * committed yet; leaf_bind clears this after map().
@@ -68,8 +72,9 @@ typedef u64 ENTRY_FLAGS_t;
 typedef u64 ARCH_PFLAGS_t;
 static inline ENTRY_FLAGS_t entry_flags_rm_sw_flags(ENTRY_FLAGS_t f)
 {
-        return clear_mask_u64(
-                f, PAGE_ENTRY_REMAP | PAGE_ENTRY_LAZY | PAGE_ENTRY_COW);
+        return clear_mask_u64(f,
+                              PAGE_ENTRY_REMAP | PAGE_ENTRY_LAZY
+                                      | PAGE_ENTRY_COW | PAGE_ENTRY_ACCESSED);
 }
 struct region {
         u64 addr;

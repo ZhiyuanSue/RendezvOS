@@ -185,7 +185,7 @@ static void clone_rollback_src_write_pte_pages(VSpace* src_vs, vaddr va_start,
                                                struct map_handler* handler)
 {
         for (vaddr va = va_start; va < va_end; va += PAGE_SIZE) {
-                ENTRY_FLAGS_t src_map_flag;
+                ENTRY_FLAGS_t src_map_flag = 0;
                 ppn_t src_ppn = have_mapped(
                         src_vs, VPN(va), &src_map_flag, NULL, false, handler);
                 if (invalid_ppn(src_ppn)) {
@@ -304,7 +304,7 @@ error_t clone_vspace(VSpace* src_vs, VSpace** dst_vs_out,
                              page_iter < searched_end;
                              page_iter += PAGE_SIZE) {
                                 /*need to find the src's page*/
-                                ENTRY_FLAGS_t src_map_flag;
+                                ENTRY_FLAGS_t src_map_flag = 0;
                                 src_ppn = have_mapped(src_vs,
                                                       VPN(page_iter),
                                                       &src_map_flag,

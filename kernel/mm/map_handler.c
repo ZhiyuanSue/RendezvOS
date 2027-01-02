@@ -798,14 +798,17 @@ ppn_t have_mapped(VSpace *vs, vpn_t vpn, ENTRY_FLAGS_t *entry_flags_out,
         vaddr v = VADDR(vpn);
         ppn_t ppn = -E_REND_NOFOUND;
         ENTRY_FLAGS_t entry_flags = 0;
+        ENTRY_FLAGS_t entry_mask = 0;
         int entry_level = 0;
         union L0_entry *L0_E;
         union L1_entry *L1_E;
         union L2_entry *L2_E;
         union L3_entry *L3_E;
         irq_reentry_enter();
-        if (entry_flags_out)
+        if (entry_flags_out) {
+                entry_mask = *entry_flags_out;
                 *entry_flags_out = 0;
+        }
         if (entry_level_out)
                 *entry_level_out = 0;
         if (!vs || !vs->vspace_root_addr || !vpn || !handler) {
@@ -854,6 +857,8 @@ ppn_t have_mapped(VSpace *vs, vpn_t vpn, ENTRY_FLAGS_t *entry_flags_out,
         }
         ppn = (ppn_t)L2_E->paddr;
         if (is_final_level_pt(2, entry_flags)) {
+                if (entry_mask & PAGE_ENTRY_ACCESSED)
+                        arch_entry_clear_accessed(&L2_E->entry);
                 entry_level = 2;
                 goto have_mapped_succ;
         }
@@ -876,6 +881,8 @@ ppn_t have_mapped(VSpace *vs, vpn_t vpn, ENTRY_FLAGS_t *entry_flags_out,
                 goto have_mapped_unlock;
         }
         entry_level = 3;
+        if (entry_mask & PAGE_ENTRY_ACCESSED)
+                arch_entry_clear_accessed(&L3_E->entry);
         ppn = (ppn_t)L3_E->paddr;
 have_mapped_succ:
         if (pin) {
